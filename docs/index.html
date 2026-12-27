@@ -23,13 +23,15 @@ html,body,#map{margin:0;height:100%;width:100%;background:#0b0d10;overflow:hidde
   <b>House numbers</b> <span id="count"></span>
   <select id="ori"><option value="-1">All streets</option><option value="0">North–south streets only</option><option value="1">East–west streets only</option><option value="2">Curvy / short streets only</option></select>
   <select id="scale"><option value="rank">Color by rank in view</option><option value="linear">Color by value in view</option></select>
+  <select id="grid"><option value="">Phantom street grid: off</option><option value="Cincinnati">Cincinnati grid, extended (east side)</option><option value="Covington">Covington grid, extended south</option><option value="Newport">Newport grid, extended</option></select>
   <div id="bar"></div><div id="ticks"></div>
   <details><summary>How well does it hold?</summary><table id="fit"></table>
   <small>Median R² of number ~ position in 500 m cells (N–S and E–W streets fit separately), by km from Fountain Sq. 1 = clean gradient.</small></details>
 </div>
 <script src="data.js"></script>
+<script src="grid.js"></script>
 <script>
-const {Deck, TileLayer, BitmapLayer, ScatterplotLayer, TextLayer} = deck;
+const {Deck, TileLayer, BitmapLayer, ScatterplotLayer, TextLayer, PathLayer} = deck;
 const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const N = DATA.n;
 const pos = new Float32Array(bytes(DATA.pos).buffer), num = new Int32Array(bytes(DATA.num).buffer),
@@ -55,6 +57,32 @@ const map = new Deck({parent: document.getElementById('map'), initialViewState: 
   getTooltip: ({index, layer: l}) => l && l.id === 'pts' && index >= 0 ?
     `${num[l.props.ids[index]]} ${DATA.streets[sid[l.props.ids[index]]]}` : null,
   layers: [base, names]});
+
+// Hypothetical streets: fewer lines when zoomed out, one label per line near the middle of the view
+function phantom(x0, y0, x1, y1) {
+  const city = document.getElementById('grid').value;
+  if (!city) return [];
+  const step = view.zoom >= 14.5 ? 1 : view.zoom >= 13 ? 2 : view.zoom >= 11.5 ? 5 : 10;
+  const lines = GRID[city].filter(l => l.k % step === 0);
+  const labels = {};
+  for (const l of lines) {
+    const across = /St$/.test(l.name);
+    const tx = x0 + (x1 - x0) * (across ? .62 : .5), ty = y0 + (y1 - y0) * (across ? .5 : .3);
+    for (let j = 0; j < l.path.length; j++) {
+      const [x, y] = l.path[j];
+      if (x < x0 || x > x1 || y < y0 || y > y1) continue;
+      const d = across ? Math.abs(x - tx) : Math.abs(y - ty);
+      if (!labels[l.name] || d < labels[l.name].d) {
+        const [ax, ay] = l.path[Math.max(0, j - 1)], [bx, by] = l.path[Math.min(l.path.length - 1, j + 1)];
+        let angle = Math.atan2(by - ay, (bx - ax) * .776) * 180 / Math.PI;
+        labels[l.name] = {d, p: [x, y], name: l.name, angle};
+      }
+    }
+  }
+  return [new PathLayer({id: 'phantom', data: lines, getPath: l => l.path, getColor: [255,255,255,110], widthUnits: 'pixels', getWidth: 1.2}),
+    new TextLayer({id: 'phantom-names', data: Object.values(labels), getPosition: l => l.p, getText: l => (city === 'Cincinnati' && /St$/.test(l.name) ? (l.p[0] > -84.512 ? 'E ' : 'W ') : '') + l.name, getAngle: l => l.angle,
+      getSize: 12, getColor: [255,255,255], background: true, getBackgroundColor: [11,13,16,210], backgroundPadding: [3,1]})];
+}
 
 function recolor() {
   const w = innerWidth, h = innerHeight;
@@ -83,9 +111,10 @@ function recolor() {
     radiusUnits: 'meters', getRadius: 7, radiusMinPixels: 1.2, radiusMaxPixels: 9})];
   if (view.zoom >= 17) layers.push(new TextLayer({id: 'labels', data: ids, getPosition: i => [pos[2*i], pos[2*i+1]],
     getText: i => String(num[i]), getSize: 11, getColor: [255,255,255], getPixelOffset: [0, -11]}));
+  layers.push(...phantom(x0, y0, x1, y1));
   map.setProps({layers});
 }
-document.getElementById('ori').onchange = document.getElementById('scale').onchange = recolor;
+document.getElementById('grid').onchange = document.getElementById('ori').onchange = document.getElementById('scale').onchange = recolor;
 recolor();
 </script>
 </body>

@@ -7,3 +7,5 @@ Sources: CAGIS / Hamilton County ECC CAD `Addresses_Points` (Hamilton); Kentucky
 Run: `python scripts/01_fetch_addresses.py`, then `python scripts/02_build_map_data.py` (numpy, in `.venv`).
 
 Limits: units at one address are collapsed; street orientation is a PCA heuristic; the fit score is a linear fit in 500 m cells, so mixed municipal numbering systems within a cell lower it.
+
+Phantom grid (`scripts/03_build_phantom_grid.py`): straight lines fitted to each city's existing numbered streets near the core and extrapolated. It is a what-if, not a prediction of house numbers.
