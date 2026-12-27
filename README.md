@@ -11,3 +11,5 @@ Limits: units at one address are collapsed; street orientation is a PCA heuristi
 Phantom grid (`scripts/03_build_phantom_grid.py`): straight lines fitted to each city's existing numbered streets near the core and extrapolated. It is a what-if, not a prediction of house numbers.
 
 House-number grid (`scripts/04_build_address_grid.py`): contours every 100 of a robust local fit to house numbers, per municipality, plus a pooled version that bridges the river. Lines are least reliable where numbering systems meet.
+
+Renamed roads (`scripts/05_rename_roads.py`): OpenStreetMap roads that run along the house-number contour are labelled with that street number. Road data © OpenStreetMap contributors (ODbL).
