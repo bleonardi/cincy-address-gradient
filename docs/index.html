@@ -23,13 +23,14 @@ html,body,#map{margin:0;height:100%;width:100%;background:#0b0d10;overflow:hidde
   <b>House numbers</b> <span id="count"></span>
   <select id="ori"><option value="-1">All streets</option><option value="0">North–south streets only</option><option value="1">East–west streets only</option><option value="2">Curvy / short streets only</option></select>
   <select id="scale"><option value="rank">Color by rank in view</option><option value="linear">Color by value in view</option></select>
-  <select id="grid"><option value="">Phantom street grid: off</option><option value="Cincinnati">Cincinnati grid, extended (east side)</option><option value="Covington">Covington grid, extended south</option><option value="Newport">Newport grid, extended</option></select>
+  <select id="grid"><option value="">Phantom street grid: off</option><option value="addr">From house numbers, town by town</option><option value="join">From house numbers, joined across river</option><option value="Cincinnati">By distance: Cincinnati</option><option value="Covington">By distance: Covington</option><option value="Newport">By distance: Newport</option></select>
   <div id="bar"></div><div id="ticks"></div>
   <details><summary>How well does it hold?</summary><table id="fit"></table>
   <small>Median R² of number ~ position in 500 m cells (N–S and E–W streets fit separately), by km from Fountain Sq. 1 = clean gradient.</small></details>
 </div>
 <script src="data.js"></script>
 <script src="grid.js"></script>
+<script src="addrgrid.js"></script>
 <script>
 const {Deck, TileLayer, BitmapLayer, ScatterplotLayer, TextLayer, PathLayer} = deck;
 const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -63,7 +64,8 @@ function phantom(x0, y0, x1, y1) {
   const city = document.getElementById('grid').value;
   if (!city) return [];
   const step = view.zoom >= 14.5 ? 1 : view.zoom >= 13 ? 2 : view.zoom >= 11.5 ? 5 : 10;
-  const lines = GRID[city].filter(l => l.k % step === 0);
+  const all = city === 'addr' ? ADDRGRID : city === 'join' ? JOINGRID : GRID[city];
+  const lines = all.filter(l => l.k % step === 0);
   const labels = {};
   for (const l of lines) {
     const across = /St$/.test(l.name);
