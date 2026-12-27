@@ -29,15 +29,72 @@ for src in ("hamilton", "nky"):
             if XL[0] < x < XL[1] and YL[0] < y < YL[1]:
                 streets[(place.strip().upper(), street.strip().upper())][int(num)].append((x, y))
 
+# East/West numbering restarts at a dividing street (Vine, York...). Sign west numbers negative so the
+# surface runs smoothly through zero instead of folding back on itself.
+def prefix(street):
+    return {"E": 1, "EAST": 1, "W": -1, "WEST": -1}.get(street.split()[0], 0)
+
+
+sides = defaultdict(lambda: ([], []))  # place -> x of (W-prefixed, E-prefixed) addresses
+for (place, street), nums in streets.items():
+    if prefix(street):
+        sides[place][prefix(street) > 0].extend(np.median(p, axis=0)[0] for p in nums.values())
+divide = {}
+for place, (west, east) in sides.items():
+    if len(west) >= 20 and len(east) >= 20:
+        w, e = np.sort(west), np.sort(east)
+        cand = np.r_[w, e]
+        wrong = [len(w) - np.searchsorted(w, c) + np.searchsorted(e, c) for c in cand]
+        divide[place] = cand[int(np.argmin(wrong))]
+
 # place -> orientation (0 north-south, 1 east-west) -> rows of x, y, number, street id
 places = defaultdict(lambda: [[], []])
-for sid, ((place, _), nums) in enumerate(streets.items()):
+names = list(streets)
+for sid, ((place, street), nums) in enumerate(streets.items()):
     rows = np.array([[*np.median(p, axis=0), n, sid] for n, p in nums.items()])
     if len(rows) < 5:
         continue
     w, v = np.linalg.eigh(np.cov(rows[:, :2].T))
     if w[1] > 6 * max(w[0], 1e-9):
-        places[place][0 if abs(v[1, 1]) > abs(v[0, 1]) else 1].append(rows)
+        o = 0 if abs(v[1, 1]) > abs(v[0, 1]) else 1
+        if o == 1 and place in divide:
+            side = prefix(street) or np.where(rows[:, 0] > divide[place], 1, -1)
+            rows[:, 2] *= side
+        places[place][o].append(rows)
+
+
+def drop_violators():
+    """Addresses >3 blocks off same-direction neighbours on other streets, fewer than 10 per street."""
+    tagged = []
+    for place, groups in places.items():
+        for o, g in enumerate(groups):
+            if not g:
+                continue
+            a = np.vstack(g)
+            sid = a[:, 3].astype(int)
+            bins = defaultdict(list)
+            for i, key in enumerate(map(tuple, np.floor(a[:, :2] / .25).astype(int))):
+                bins[key].append(i)
+            flagged = defaultdict(list)
+            for (bx, by), members in bins.items():
+                near = np.array([i for dx in (-1, 0, 1) for dy in (-1, 0, 1) for i in bins.get((bx + dx, by + dy), ())])
+                for i in members:
+                    other = a[near[sid[near] != sid[i]], 2]
+                    if len(other) >= 8 and abs(a[i, 2] - np.median(other)) > 300:
+                        flagged[sid[i]].append(i)
+            bad = [i for f in flagged.values() if len(f) < 10 for i in f]
+            for i in bad:
+                x, y, n, s = a[i]
+                tagged.append([round(float(LON0 + x / KX), 5), round(float(LAT0 + y / KY), 5), int(abs(n)), names[int(s)][1]])
+            keep = np.ones(len(a), bool)
+            keep[bad] = False
+            groups[o] = [a[keep]]
+    return tagged
+
+
+tagged = drop_violators()
+print(len(tagged), "rule violators")
+(ROOT / "docs" / "violators.js").write_text("window.VIOL=" + json.dumps(tagged, separators=(",", ":")), encoding="utf-8")
 
 
 def surface(P, radius=RADIUS, reach=0.2):
@@ -83,7 +140,7 @@ def contours(v):
         z = [v[c] for c in corners]
         if max(z) - min(z) > 600:  # numbering jumps here; don't draw a bundle of lines
             continue
-        for k in range(max(1, int(np.ceil(min(z) / 100))), int(max(z) // 100) + 1):
+        for k in range(int(np.ceil(min(z) / 100)), int(max(z) // 100) + 1):
             cut = []
             for e in range(4):
                 a, b, za, zb = corners[e], corners[(e + 1) % 4], z[e], z[(e + 1) % 4]
@@ -117,6 +174,12 @@ def contours(v):
                 yield k, path
 
 
+def block(k, signed):
+    if not k:
+        return "0 block"
+    return f"{abs(k) * 100} {('E ' if k > 0 else 'W ') if signed else ''}block"
+
+
 def ordinal(k):
     return f"{k}{'th' if 10 <= k % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(k % 10, 'th')}"
 
@@ -128,7 +191,9 @@ for place, groups in places.items():
             continue
         v = surface(np.vstack(g))
         for k, path in contours(v):
-            lines.append({"k": k, "name": f"{ordinal(k)} St" if o == 0 else f"{k * 100} block",
+            if o == 0 and k < 1:
+                continue
+            lines.append({"k": k, "name": f"{ordinal(k)} St" if o == 0 else block(k, place in divide),
                           "path": [[round(float(LON0 + x / KX), 5), round(float(LAT0 + y / KY), 5)] for x, y in path]})
         # Calibration: along real numbered streets, does the north-south surface read k*100?
         if o == 0 and place in ("CINC", "COVINGTON", "NEWPORT"):
@@ -152,7 +217,9 @@ joined = []
 for o in (0, 1):
     v = surface(np.vstack([r for g in places.values() for r in g[o]]), radius=0.8, reach=0.5)
     for k, path in contours(v):
-        joined.append({"k": k, "name": f"{ordinal(k)} St" if o == 0 else f"{k * 100} block",
+        if o == 0 and k < 1:
+            continue
+        joined.append({"k": k, "name": f"{ordinal(k)} St" if o == 0 else block(k, True),
                        "path": [[round(float(LON0 + x / KX), 5), round(float(LAT0 + y / KY), 5)] for x, y in path]})
 print(len(joined), "joined paths")
 with open(ROOT / "docs" / "addrgrid.js", "a", encoding="utf-8") as fh:
