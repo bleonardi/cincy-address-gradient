@@ -1,0 +1,9 @@
+# Cincinnati house-number gradient
+
+Pan/zoom map coloring each address by its house number, re-scaled to the current view. Live: https://bleonardi.github.io/cincy-address-gradient/
+
+Sources: CAGIS / Hamilton County ECC CAD `Addresses_Points` (Hamilton); Kentucky 911 Site Structure Address Points (Kenton, Campbell, Boone).
+
+Run: `python scripts/01_fetch_addresses.py`, then `python scripts/02_build_map_data.py` (numpy, in `.venv`).
+
+Limits: units at one address are collapsed; street orientation is a PCA heuristic; the fit score is a linear fit in 500 m cells, so mixed municipal numbering systems within a cell lower it.

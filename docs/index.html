@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Cincinnati house-number gradient</title>
+<script src="https://unpkg.com/deck.gl@9.1.0/dist.min.js"></script>
+<style>
+html,body,#map{margin:0;height:100%;width:100%;background:#0b0d10;overflow:hidden}
+#panel{position:fixed;top:10px;left:10px;z-index:2;background:rgba(18,20,24,.9);color:#e8e6e1;font:13px/1.4 system-ui,sans-serif;padding:10px 12px;border-radius:8px;width:230px}
+#panel select{width:100%;margin:2px 0 6px;font-size:13px}
+#bar{height:10px;border-radius:3px}
+#ticks{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums}
+#panel summary{cursor:pointer;margin-top:6px}
+#panel td{padding:0 8px 0 0}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="panel">
+  <b>House numbers</b> <span id="count"></span>
+  <select id="ori"><option value="-1">All streets</option><option value="0">North–south streets only</option><option value="1">East–west streets only</option><option value="2">Curvy / short streets only</option></select>
+  <select id="scale"><option value="rank">Color by rank in view</option><option value="linear">Color by value in view</option></select>
+  <div id="bar"></div><div id="ticks"></div>
+  <details><summary>How well does it hold?</summary><table id="fit"></table>
+  <small>Median R² of number ~ position in 500 m cells (N–S and E–W streets fit separately), by km from Fountain Sq. 1 = clean gradient.</small></details>
+</div>
+<script src="data.js"></script>
+<script>
+const {Deck, TileLayer, BitmapLayer, ScatterplotLayer, TextLayer} = deck;
+const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const N = DATA.n;
+const pos = new Float32Array(bytes(DATA.pos).buffer), num = new Int32Array(bytes(DATA.num).buffer),
+      sid = new Int32Array(bytes(DATA.sid).buffer), ori = bytes(DATA.ori);
+// turbo colormap anchors
+const stops = [[48,18,59],[70,107,227],[40,188,235],[50,242,152],[164,252,60],[238,207,58],[251,126,33],[209,57,7],[122,4,3]];
+const color = t => { const x = Math.min(.999, Math.max(0, t)) * (stops.length - 1), i = x | 0, f = x - i;
+  return stops[i].map((c, k) => c + (stops[i+1][k] - c) * f); };
+const lut = Array.from({length: 256}, (_, i) => color(.04 + .92 * i / 255));
+document.getElementById('bar').style.background = `linear-gradient(90deg,${[0,32,64,96,128,160,192,224,255].map(i => `rgb(${lut[i].map(Math.round)})`)})`;
+document.getElementById('fit').innerHTML = '<tr><td>km</td><td>median R²</td><td>cells</td></tr>' +
+  DATA.fit.map(r => `<tr><td>${r.km}</td><td>${r.median_r2 ?? '–'}</td><td>${r.cells}</td></tr>`).join('');
+
+let view = {longitude: -84.505, latitude: 39.105, zoom: 13}, layer = [], timer;
+const base = new TileLayer({id: 'base', data: 'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png', maxZoom: 19, tileSize: 256,
+  renderSubLayers: p => { const {west, south, east, north} = p.tile.bbox;
+    return new BitmapLayer(p, {data: null, image: p.data, bounds: [west, south, east, north]}); }});
+
+const map = new Deck({parent: document.getElementById('map'), initialViewState: view, controller: {dragRotate: false, touchRotate: false},
+  onViewStateChange: ({viewState}) => { view = viewState; clearTimeout(timer); timer = setTimeout(recolor, 120); },
+  onResize: () => { clearTimeout(timer); timer = setTimeout(recolor, 120); },
+  getTooltip: ({index, layer: l}) => l && l.id === 'pts' && index >= 0 ?
+    `${num[l.props.ids[index]]} ${DATA.streets[sid[l.props.ids[index]]]}` : null,
+  layers: [base]});
+
+function recolor() {
+  const w = innerWidth, h = innerHeight;
+  const vp = new deck.WebMercatorViewport({...view, width: w, height: h});
+  const [x0, y1] = vp.unproject([0, 0]), [x1, y0] = vp.unproject([w, h]);
+  const want = +document.getElementById('ori').value, linear = document.getElementById('scale').value === 'linear';
+  const ids = [];
+  for (let i = 0; i < N; i++) {
+    const x = pos[2*i], y = pos[2*i+1];
+    if (x >= x0 && x <= x1 && y >= y0 && y <= y1 && (want < 0 || ori[i] === want)) ids.push(i);
+  }
+  const n = ids.length, sorted = Int32Array.from(ids, i => num[i]).sort();
+  const q = p => n ? sorted[Math.round(p * (n - 1))] : 0;
+  const lo = q(.02), hi = q(.98);
+  const rank = v => { let a = 0, b = n; while (a < b) { const m = (a + b) >> 1; sorted[m] < v ? a = m + 1 : b = m; } return a / Math.max(1, n - 1); };
+  const P = new Float32Array(2*n), C = new Uint8Array(4*n);
+  ids.forEach((i, j) => {
+    P[2*j] = pos[2*i]; P[2*j+1] = pos[2*i+1];
+    const t = linear ? (num[i] - lo) / Math.max(1, hi - lo) : rank(num[i]);
+    C.set(lut[Math.round(255 * Math.min(1, Math.max(0, t)))], 4*j); C[4*j+3] = 230;
+  });
+  document.getElementById('count').textContent = `· ${n.toLocaleString()} in view`;
+  document.getElementById('ticks').innerHTML = (linear ? [lo, Math.round((lo+hi)/2), hi] : [q(0), q(.25), q(.5), q(.75), q(1)]).map(v => `<span>${v}</span>`).join('');
+  const layers = [base, new ScatterplotLayer({id: 'pts', ids, pickable: true,
+    data: {length: n, attributes: {getPosition: {value: P, size: 2}, getFillColor: {value: C, size: 4}}},
+    radiusUnits: 'meters', getRadius: 7, radiusMinPixels: 1.2, radiusMaxPixels: 9})];
+  if (view.zoom >= 17) layers.push(new TextLayer({id: 'labels', data: ids, getPosition: i => [pos[2*i], pos[2*i+1]],
+    getText: i => String(num[i]), getSize: 11, getColor: [255,255,255], getPixelOffset: [0, -11]}));
+  map.setProps({layers});
+}
+document.getElementById('ori').onchange = document.getElementById('scale').onchange = recolor;
+recolor();
+</script>
+</body>
+</html>
