@@ -9,6 +9,7 @@
 html,body,#map{margin:0;height:100%;width:100%;background:#0b0d10;overflow:hidden}
 #panel{position:fixed;top:10px;left:10px;z-index:2;background:rgba(18,20,24,.9);color:#e8e6e1;font:13px/1.4 system-ui,sans-serif;padding:10px 12px;border-radius:8px;width:230px}
 #panel select{width:100%;margin:2px 0 6px;font-size:13px}
+#credit{position:fixed;right:4px;bottom:2px;z-index:2;color:#999;font:10px system-ui,sans-serif}
 #bar{height:10px;border-radius:3px}
 #ticks{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums}
 #panel summary{cursor:pointer;margin-top:6px}
@@ -17,6 +18,7 @@ html,body,#map{margin:0;height:100%;width:100%;background:#0b0d10;overflow:hidde
 </head>
 <body>
 <div id="map"></div>
+<div id="credit">Basemap © Esri, HERE, Garmin, © OpenStreetMap contributors</div>
 <div id="panel">
   <b>House numbers</b> <span id="count"></span>
   <select id="ori"><option value="-1">All streets</option><option value="0">North–south streets only</option><option value="1">East–west streets only</option><option value="2">Curvy / short streets only</option></select>
@@ -42,16 +44,17 @@ document.getElementById('fit').innerHTML = '<tr><td>km</td><td>median R²</td><t
   DATA.fit.map(r => `<tr><td>${r.km}</td><td>${r.median_r2 ?? '–'}</td><td>${r.cells}</td></tr>`).join('');
 
 let view = {longitude: -84.505, latitude: 39.105, zoom: 13}, layer = [], timer;
-const base = new TileLayer({id: 'base', data: 'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png', maxZoom: 19, tileSize: 256,
+const tiles = name => new TileLayer({id: name, maxZoom: 16, tileSize: 256,
+  data: `https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_${name}/MapServer/tile/{z}/{y}/{x}`,
   renderSubLayers: p => { const {west, south, east, north} = p.tile.bbox;
     return new BitmapLayer(p, {data: null, image: p.data, bounds: [west, south, east, north]}); }});
-
+const base = tiles('Base'), names = tiles('Reference');
 const map = new Deck({parent: document.getElementById('map'), initialViewState: view, controller: {dragRotate: false, touchRotate: false},
   onViewStateChange: ({viewState}) => { view = viewState; clearTimeout(timer); timer = setTimeout(recolor, 120); },
   onResize: () => { clearTimeout(timer); timer = setTimeout(recolor, 120); },
   getTooltip: ({index, layer: l}) => l && l.id === 'pts' && index >= 0 ?
     `${num[l.props.ids[index]]} ${DATA.streets[sid[l.props.ids[index]]]}` : null,
-  layers: [base]});
+  layers: [base, names]});
 
 function recolor() {
   const w = innerWidth, h = innerHeight;
@@ -75,7 +78,7 @@ function recolor() {
   });
   document.getElementById('count').textContent = `· ${n.toLocaleString()} in view`;
   document.getElementById('ticks').innerHTML = (linear ? [lo, Math.round((lo+hi)/2), hi] : [q(0), q(.25), q(.5), q(.75), q(1)]).map(v => `<span>${v}</span>`).join('');
-  const layers = [base, new ScatterplotLayer({id: 'pts', ids, pickable: true,
+  const layers = [base, names, new ScatterplotLayer({id: 'pts', ids, pickable: true,
     data: {length: n, attributes: {getPosition: {value: P, size: 2}, getFillColor: {value: C, size: 4}}},
     radiusUnits: 'meters', getRadius: 7, radiusMinPixels: 1.2, radiusMaxPixels: 9})];
   if (view.zoom >= 17) layers.push(new TextLayer({id: 'labels', data: ids, getPosition: i => [pos[2*i], pos[2*i+1]],
