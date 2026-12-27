@@ -17,3 +17,5 @@ Rule violators: addresses more than ~3 blocks off same-direction neighbours on o
 River lines only join nearby north-south road ends on the two banks. They are drawn for continuity; the two sides' numbering need not agree (hover to see both).
 
 Search and callouts (`docs/search.js`): address or street search (`?q=3330+erie` deep-links), and a hand-picked list of major streets highlighted where they run as a numbered street.
+
+River-core contour mode (`scripts/07_core_contours.py`, `?mode=core`): numbered-street iso-lines only, fitted to avenues that count away from the numbered streets (or the river). East/West blocks are left out.

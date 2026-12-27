@@ -1,0 +1,136 @@
+"""Numbered-street iso-lines for the river-front urban cores -> docs/core.js
+
+Each line is where the house numbers on the cross avenues read N00, i.e. where "Nth St" runs or would run.
+Uses only streets that count away from the numbered streets (or, in towns without any, away from the river).
+"""
+import json, re, runpy
+from collections import defaultdict
+from pathlib import Path
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+g = runpy.run_path(str(ROOT / "scripts" / "04_build_address_grid.py"))
+streets, surface, ordinal, KX, KY, LON0, LAT0, STEP = (g[k] for k in
+    ("streets", "surface", "ordinal", "KX", "KY", "LON0", "LAT0", "STEP"))
+K, ORIGIN = np.array([KX, KY]), np.array([LON0, LAT0])
+
+# town -> (west, south, east, north), highest street drawn
+CORES = {"CINC": ((-84.530, 39.096, -84.500, 39.117), 15), "COVINGTON": ((-84.530, 39.064, -84.495, 39.093), 20),
+         "NEWPORT": ((-84.505, 39.074, -84.475, 39.099), 15), "DAYTON": ((-84.482, 39.104, -84.452, 39.122), 11),
+         "BELLEVUE": ((-84.492, 39.092, -84.470, 39.112), 9), "LUDLOW": ((-84.562, 39.084, -84.532, 39.100), 9)}
+
+# river centreline points (cached by 06_bridge_river.py)
+river = np.vstack([(np.array([(n["lon"], n["lat"]) for n in w["geometry"]]) - ORIGIN) * K
+                   for w in json.loads((ROOT / "data" / "raw" / "river.json").read_text(encoding="utf-8"))["elements"]])
+
+lines = []
+for town, ((w, s, e, n), top) in CORES.items():
+    lo, hi = (np.array([w, s]) - ORIGIN) * K, (np.array([e, n]) - ORIGIN) * K
+    inside = lambda p: np.all((p >= lo) & (p <= hi), axis=-1)
+    rows_by, numbered = [], []
+    for (place, name), nums in streets.items():
+        if place != town:
+            continue
+        rows = np.array([[*np.median(p, axis=0), num, len(rows_by)] for num, p in nums.items()])
+        rows = rows[inside(rows[:, :2])]
+        if len(rows) < 5:
+            continue
+        m = re.search(r"\b(\d+)(ST|ND|RD|TH) (ST|STREET|AV|AVE|AVENUE)\b", name)
+        if m and int(m[1]) <= top:
+            numbered.append((int(m[1]), rows[:, :2].mean(0)))
+        else:
+            rows_by.append(rows)
+
+    # which way is "up"? toward higher numbered streets, else away from the river
+    up = None
+    if len(numbered) >= 5:
+        A = np.array([[1, *c] for _, c in numbered])
+        up = np.linalg.lstsq(A, np.array([k for k, _ in numbered]), rcond=None)[0][1:]
+        up = up / np.linalg.norm(up)
+
+    use = []
+    for rows in rows_by:
+        xy = rows[:, :2] - rows[:, :2].mean(0)
+        val, vec = np.linalg.eigh(np.cov(xy.T))
+        along = xy @ vec[:, 1]
+        corr = np.corrcoef(along, rows[:, 2])[0, 1] if along.std() > 0 else 0
+        if not (val[1] > 6 * max(val[0], 1e-9) and abs(corr) > 0.8 and np.ptp(rows[:, 2]) >= 60):
+            continue
+        rising = vec[:, 1] * np.sign(corr)
+        ref = up
+        if ref is None:
+            c = rows[:, :2].mean(0)
+            ref = c - river[np.argmin(((river - c) ** 2).sum(1))]
+            ref = ref / np.linalg.norm(ref)
+        if rising @ ref > 0.8:  # within about 35 degrees
+            use.append(rows)
+    if len(use) < 3:
+        print(f"{town}: only {len(use)} usable streets, skipped")
+        continue
+    # drop pockets that count on their own: streets far off the town's overall plane (robust fit)
+    pts = np.vstack(use)
+    A, y = np.c_[np.ones(len(pts)), pts[:, :2]], pts[:, 2]
+    weight = np.ones(len(pts))
+    for _ in range(12):
+        coef = np.linalg.lstsq(A * weight[:, None], y * weight, rcond=None)[0]
+        weight = 1 / np.sqrt(np.maximum(np.abs(y - A @ coef), 50))
+    use = [r for r in use if np.median(np.abs(np.c_[np.ones(len(r)), r[:, :2]] @ coef - r[:, 2])) < 250]
+    pts = np.vstack(use)
+    v = surface(pts, radius=0.3)
+
+    # marching squares at every 100, chained into lines
+    segs = defaultdict(list)
+    for i, j in v:
+        corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
+        if not all(c in v for c in corners):
+            continue
+        z = [v[c] for c in corners]
+        if max(z) - min(z) > 600:
+            continue
+        for k in range(max(1, int(np.ceil(min(z) / 100))), min(top, int(max(z) // 100)) + 1):
+            cut = []
+            for edge in range(4):
+                a, b, za, zb = corners[edge], corners[(edge + 1) % 4], z[edge], z[(edge + 1) % 4]
+                if (za < k * 100) != (zb < k * 100):
+                    if a > b:
+                        a, b, za, zb = b, a, zb, za
+                    t = (k * 100 - za) / (zb - za)
+                    cut.append((round((a[0] + t * (b[0] - a[0])) * STEP, 4), round((a[1] + t * (b[1] - a[1])) * STEP, 4)))
+            segs[k] += [(cut[m], cut[m + 1]) for m in range(0, len(cut) - 1, 2)]
+    count = 0
+    for k, ss in segs.items():
+        ends = defaultdict(list)
+        for m, (a, b) in enumerate(ss):
+            ends[a].append(m), ends[b].append(m)
+        used = set()
+        for m, (a, b) in enumerate(ss):
+            if m in used:
+                continue
+            used.add(m)
+            path = [a, b]
+            for _ in range(2):
+                while (nxt := next((x for x in ends[path[-1]] if x not in used), None)) is not None:
+                    used.add(nxt)
+                    path.append(ss[nxt][1] if ss[nxt][0] == path[-1] else ss[nxt][0])
+                path.reverse()
+            path = np.array(path)
+            # stay in the core and close to real addresses
+            keep = inside(path) & (np.sqrt(((path[:, None, :] - pts[None, :, :2]) ** 2).sum(2)).min(1) < 0.13)
+            for run in np.split(np.arange(len(path)), np.flatnonzero(~keep)):
+                q = path[run[keep[run]]]
+                if len(q) < 2 or np.linalg.norm(np.diff(q, axis=0), axis=1).sum() < 0.25:
+                    continue
+                for _ in range(3):  # round off the corners
+                    q = np.vstack([q[:1], np.ravel(np.column_stack([0.75 * q[:-1] + 0.25 * q[1:], 0.25 * q[:-1] + 0.75 * q[1:]])).reshape(-1, 2), q[-1:]])
+                lines.append({"k": k, "town": town, "name": ordinal(k), "path": np.round(q / K + ORIGIN, 5).tolist()})
+                count += 1
+
+    # check against the real numbered streets, which were not used in the fit
+    err = []
+    for k, c in numbered:
+        node = tuple(np.round(c / STEP).astype(int))
+        if node in v:
+            err.append(v[node] / 100 - k)
+    note = f"median error {np.median(err):+.1f}, median abs {np.median(np.abs(err)):.1f} streets (n={len(err)})" if err else "no numbered streets to check"
+    print(f"{town}: {len(use)} avenues, {count} lines, {note}")
+(ROOT / "docs" / "core.js").write_text("window.CORE=" + json.dumps(lines, separators=(",", ":")), encoding="utf-8")
