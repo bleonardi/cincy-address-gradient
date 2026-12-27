@@ -23,16 +23,15 @@ html,body,#map{margin:0;height:100%;width:100%;background:#0b0d10;overflow:hidde
   <b>House numbers</b> <span id="count"></span>
   <select id="ori"><option value="-1">All streets</option><option value="0">North–south streets only</option><option value="1">East–west streets only</option><option value="2">Curvy / short streets only</option></select>
   <select id="scale"><option value="rank">Color by rank in view</option><option value="linear">Color by value in view</option></select>
-  <select id="grid"><option value="">Phantom street grid: off</option><option value="roads">Real roads renamed (St / block)</option><option value="addr">From house numbers, town by town</option><option value="join">From house numbers, joined across river</option><option value="Cincinnati">By distance: Cincinnati</option><option value="Covington">By distance: Covington</option><option value="Newport">By distance: Newport</option></select>
+  <select id="grid"><option value="roads">Street grid: on</option><option value="">Street grid: off</option></select>
   <div id="bar"></div><div id="ticks"></div>
   <details><summary>How well does it hold?</summary><table id="fit"></table>
   <small>Median R² of number ~ position in 500 m cells (N–S and E–W streets fit separately), by km from Fountain Sq. 1 = clean gradient.</small></details>
 </div>
 <script src="data.js"></script>
-<script src="grid.js"></script>
-<script src="addrgrid.js"></script>
 <script src="roads.js"></script>
 <script src="violators.js"></script>
+<script src="bridges.js"></script>
 <script>
 const {Deck, TileLayer, BitmapLayer, ScatterplotLayer, TextLayer, PathLayer} = deck;
 const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -49,6 +48,8 @@ document.getElementById('fit').innerHTML = '<tr><td>km</td><td>median R²</td><t
   DATA.fit.map(r => `<tr><td>${r.km}</td><td>${r.median_r2 ?? '–'}</td><td>${r.cells}</td></tr>`).join('');
 
 let view = {longitude: -84.505, latitude: 39.105, zoom: 13}, layer = [], timer;
+const at = location.hash.slice(1).split(',').map(Number);
+if (at.length === 3 && at.every(isFinite)) view = {latitude: at[0], longitude: at[1], zoom: at[2]};
 const tiles = name => new TileLayer({id: name, maxZoom: 16, tileSize: 256,
   data: `https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_${name}/MapServer/tile/{z}/{y}/{x}`,
   renderSubLayers: p => { const {west, south, east, north} = p.tile.bbox;
@@ -57,7 +58,7 @@ const base = tiles('Base'), names = tiles('Reference');
 const map = new Deck({parent: document.getElementById('map'), initialViewState: view, controller: {dragRotate: false, touchRotate: false},
   onViewStateChange: ({viewState}) => { view = viewState; clearTimeout(timer); timer = setTimeout(recolor, 120); },
   onResize: () => { clearTimeout(timer); timer = setTimeout(recolor, 120); },
-  getTooltip: ({index, object, layer: l}) => l && l.id === 'viol' && object ? `${object[2]} ${object[3]}: breaks the grid` : l && l.id === 'renamed' && object ? `${object.name} (today: ${object.old})` : l && l.id === 'pts' && index >= 0 ?
+  getTooltip: ({index, object, layer: l}) => l && l.id === 'viol' && object ? `${object[2]} ${object[3]}: breaks the grid` : l && l.id === 'bridges' && object ? `over the river: ${object.name}` : l && l.id === 'renamed' && object ? `${object.name} (today: ${object.old})` : l && l.id === 'pts' && index >= 0 ?
     `${num[l.props.ids[index]]} ${DATA.streets[sid[l.props.ids[index]]]}` : null,
   layers: [base, names]});
 
@@ -75,35 +76,14 @@ function renamed(x0, y0, x1, y1, data) {
     seen[key] = {line: l, p: [x, y], angle};
   }
   return [new PathLayer({id: 'renamed', data: lines, pickable: true, getPath: l => l.path, getColor: l => l.a === 1 ? [90,190,255] : l.a === 0 ? [255,170,60] : hues[l.k % 6], widthUnits: 'pixels', getWidth: 2.5}),
-    new TextLayer({id: 'renamed-names', data: Object.values(seen), getPosition: l => l.p, getText: l => l.line.name, getAngle: l => l.angle,
+    new TextLayer({id: 'renamed-names', data: Object.values(seen), extensions: [new deck.CollisionFilterExtension()], collisionTestProps: {sizeScale: 2.2}, getCollisionPriority: l => Math.min(1000, l.line.path.length), getPosition: l => l.p, getText: l => l.line.name, getAngle: l => l.angle,
       getSize: 12, getColor: [255,255,255], background: true, getBackgroundColor: [11,13,16,215], backgroundPadding: [3,1]})];
 }
 
 function phantom(x0, y0, x1, y1) {
-  const city = document.getElementById('grid').value;
-  if (!city) return [];
-  if (city === 'roads') return renamed(x0, y0, x1, y1, ROADS);
-  const step = view.zoom >= 14.5 ? 1 : view.zoom >= 13 ? 2 : view.zoom >= 11.5 ? 5 : 10;
-  const all = city === 'addr' ? ADDRGRID : city === 'join' ? JOINGRID : GRID[city];
-  const lines = all.filter(l => l.k % step === 0);
-  const labels = {};
-  for (const l of lines) {
-    const across = /St$/.test(l.name);
-    const tx = x0 + (x1 - x0) * (across ? .62 : .5), ty = y0 + (y1 - y0) * (across ? .5 : .3);
-    for (let j = 0; j < l.path.length; j++) {
-      const [x, y] = l.path[j];
-      if (x < x0 || x > x1 || y < y0 || y > y1) continue;
-      const d = across ? Math.abs(x - tx) : Math.abs(y - ty);
-      if (!labels[l.name] || d < labels[l.name].d) {
-        const [ax, ay] = l.path[Math.max(0, j - 1)], [bx, by] = l.path[Math.min(l.path.length - 1, j + 1)];
-        let angle = Math.atan2(by - ay, (bx - ax) * .776) * 180 / Math.PI;
-        labels[l.name] = {d, p: [x, y], name: l.name, angle};
-      }
-    }
-  }
-  return [new PathLayer({id: 'phantom', data: lines, getPath: l => l.path, getColor: [255,255,255,110], widthUnits: 'pixels', getWidth: 1.2}),
-    new TextLayer({id: 'phantom-names', data: Object.values(labels), getPosition: l => l.p, getText: l => (city === 'Cincinnati' && /St$/.test(l.name) ? (l.p[0] > -84.512 ? 'E ' : 'W ') : '') + l.name, getAngle: l => l.angle,
-      getSize: 12, getColor: [255,255,255], background: true, getBackgroundColor: [11,13,16,210], backgroundPadding: [3,1]})];
+  if (!document.getElementById('grid').value) return [];
+  return [new PathLayer({id: 'bridges', data: BRIDGES, pickable: true, getPath: b => b.path, getColor: [90,190,255,120], widthUnits: 'pixels', getWidth: 2}),
+    ...renamed(x0, y0, x1, y1, ROADS)];
 }
 
 function recolor() {
@@ -134,7 +114,7 @@ function recolor() {
   if (view.zoom >= 17) layers.push(new TextLayer({id: 'labels', data: ids, getPosition: i => [pos[2*i], pos[2*i+1]],
     getText: i => String(num[i]), getSize: 11, getColor: [255,255,255], getPixelOffset: [0, -11]}));
   layers.push(...phantom(x0, y0, x1, y1));
-  if (/^(roads|addr|join)$/.test(document.getElementById('grid').value) && view.zoom >= 14)
+  if (document.getElementById('grid').value && view.zoom >= 14)
     layers.push(new ScatterplotLayer({id: 'viol', pickable: true, data: VIOL.filter(v => v[0] >= x0 && v[0] <= x1 && v[1] >= y0 && v[1] <= y1),
       getPosition: v => [v[0], v[1]], filled: false, stroked: true, getLineColor: [255,255,255,150], lineWidthUnits: 'pixels', getLineWidth: 1,
       radiusUnits: 'pixels', getRadius: 5}));
