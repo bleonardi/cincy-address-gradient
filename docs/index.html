@@ -23,7 +23,7 @@ html,body,#map{margin:0;height:100%;width:100%;background:#0b0d10;overflow:hidde
   <b>House numbers</b> <span id="count"></span>
   <select id="ori"><option value="-1">All streets</option><option value="0">North–south streets only</option><option value="1">East–west streets only</option><option value="2">Curvy / short streets only</option></select>
   <select id="scale"><option value="rank">Color by rank in view</option><option value="linear">Color by value in view</option></select>
-  <select id="grid"><option value="">Phantom street grid: off</option><option value="roads">Real roads renamed (numbered streets)</option><option value="addr">From house numbers, town by town</option><option value="join">From house numbers, joined across river</option><option value="Cincinnati">By distance: Cincinnati</option><option value="Covington">By distance: Covington</option><option value="Newport">By distance: Newport</option></select>
+  <select id="grid"><option value="">Phantom street grid: off</option><option value="nyc">NYC-style streets &amp; avenues</option><option value="roads">Real roads renamed (numbered streets)</option><option value="addr">From house numbers, town by town</option><option value="join">From house numbers, joined across river</option><option value="Cincinnati">By distance: Cincinnati</option><option value="Covington">By distance: Covington</option><option value="Newport">By distance: Newport</option></select>
   <div id="bar"></div><div id="ticks"></div>
   <details><summary>How well does it hold?</summary><table id="fit"></table>
   <small>Median R² of number ~ position in 500 m cells (N–S and E–W streets fit separately), by km from Fountain Sq. 1 = clean gradient.</small></details>
@@ -32,6 +32,7 @@ html,body,#map{margin:0;height:100%;width:100%;background:#0b0d10;overflow:hidde
 <script src="grid.js"></script>
 <script src="addrgrid.js"></script>
 <script src="roads.js"></script>
+<script src="nyc.js"></script>
 <script>
 const {Deck, TileLayer, BitmapLayer, ScatterplotLayer, TextLayer, PathLayer} = deck;
 const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -61,19 +62,19 @@ const map = new Deck({parent: document.getElementById('map'), initialViewState: 
   layers: [base, names]});
 
 // Hypothetical streets: fewer lines when zoomed out, one label per line near the middle of the view
-function renamed(x0, y0, x1, y1) {
+function renamed(x0, y0, x1, y1, data) {
   const hues = [[255,92,92],[255,176,59],[240,230,80],[90,220,130],[80,180,255],[200,130,255]];
   const seen = {}, cell = Math.max(x1 - x0, y1 - y0) / 6;
-  const lines = ROADS.filter(l => l.path.some(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1));
+  const lines = data.filter(l => l.path.some(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1));
   for (const l of lines) {  // one label per street number per patch of the view
-    const j = l.path.length >> 1, [x, y] = l.path[j], key = `${l.k}|${Math.floor(x / cell)}|${Math.floor(y / cell)}`;
+    const j = l.path.length >> 1, [x, y] = l.path[j], key = `${l.name}|${Math.floor(x / cell)}|${Math.floor(y / cell)}`;
     if (x < x0 || x > x1 || y < y0 || y > y1 || (seen[key] && seen[key].line.path.length >= l.path.length)) continue;
     const [ax, ay] = l.path[j - 1], [bx, by] = l.path[Math.min(l.path.length - 1, j + 1)];
     let angle = Math.atan2(by - ay, (bx - ax) * .776) * 180 / Math.PI;
     if (angle > 90) angle -= 180; else if (angle < -90) angle += 180;
     seen[key] = {line: l, p: [x, y], angle};
   }
-  return [new PathLayer({id: 'renamed', data: lines, pickable: true, getPath: l => l.path, getColor: l => hues[l.k % 6], widthUnits: 'pixels', getWidth: 2.5}),
+  return [new PathLayer({id: 'renamed', data: lines, pickable: true, getPath: l => l.path, getColor: l => l.a === 1 ? [90,190,255] : l.a === 0 ? [255,170,60] : hues[l.k % 6], widthUnits: 'pixels', getWidth: 2.5}),
     new TextLayer({id: 'renamed-names', data: Object.values(seen), getPosition: l => l.p, getText: l => l.line.name, getAngle: l => l.angle,
       getSize: 12, getColor: [255,255,255], background: true, getBackgroundColor: [11,13,16,215], backgroundPadding: [3,1]})];
 }
@@ -81,7 +82,7 @@ function renamed(x0, y0, x1, y1) {
 function phantom(x0, y0, x1, y1) {
   const city = document.getElementById('grid').value;
   if (!city) return [];
-  if (city === 'roads') return renamed(x0, y0, x1, y1);
+  if (city === 'roads' || city === 'nyc') return renamed(x0, y0, x1, y1, city === 'nyc' ? NYC : ROADS);
   const step = view.zoom >= 14.5 ? 1 : view.zoom >= 13 ? 2 : view.zoom >= 11.5 ? 5 : 10;
   const all = city === 'addr' ? ADDRGRID : city === 'join' ? JOINGRID : GRID[city];
   const lines = all.filter(l => l.k % step === 0);

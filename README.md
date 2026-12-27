@@ -13,3 +13,5 @@ Phantom grid (`scripts/03_build_phantom_grid.py`): straight lines fitted to each
 House-number grid (`scripts/04_build_address_grid.py`): contours every 100 of a robust local fit to house numbers, per municipality, plus a pooled version that bridges the river. Lines are least reliable where numbering systems meet.
 
 Renamed roads (`scripts/05_rename_roads.py`): OpenStreetMap roads that run along the house-number contour are labelled with that street number. Road data © OpenStreetMap contributors (ODbL).
+
+NYC-style names (`scripts/06_nyc_names.py`): one monotone number field from house numbers; streets count away from the river, avenues westward from the east edge (one per ~300 m). Smoothed and forced monotone, so it follows addresses only loosely where local numbering disagrees.
