@@ -12,6 +12,9 @@ html,body,#map{margin:0;height:100%;width:100%;background:#0b0d10;overflow:hidde
 #credit{position:fixed;right:4px;bottom:2px;z-index:2;color:#999;font:10px system-ui,sans-serif}
 #bar{height:10px;border-radius:3px}
 #ticks{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums}
+#panel input[type=search]{width:100%;box-sizing:border-box;font-size:16px;margin:4px 0}
+#panel button{display:block;width:100%;text-align:left;font-size:12px;margin:2px 0;background:#262a31;color:#e8e6e1;border:0;border-radius:4px;padding:4px 6px;cursor:pointer}
+#hits,#major{max-height:30vh;overflow:auto}
 #panel summary{cursor:pointer;margin-top:6px}
 #panel td{padding:0 8px 0 0}
 </style>
@@ -21,6 +24,10 @@ html,body,#map{margin:0;height:100%;width:100%;background:#0b0d10;overflow:hidde
 <div id="credit">Basemap © Esri, HERE, Garmin, © OpenStreetMap contributors</div>
 <div id="panel">
   <b>House numbers</b> <span id="count"></span>
+  <form id="find"><input type="search" id="q" placeholder="3435 Erie, or Madison Rd" autocomplete="off"></form>
+  <div id="hits"></div>
+  <label><input type="checkbox" id="call" checked> Major streets as ___th St</label>
+  <details><summary>Which streets become what</summary><div id="major"></div></details>
   <select id="ori"><option value="-1">All streets</option><option value="0">North–south streets only</option><option value="1">East–west streets only</option><option value="2">Curvy / short streets only</option></select>
   <select id="scale"><option value="rank">Color by rank in view</option><option value="linear">Color by value in view</option></select>
   <select id="grid"><option value="roads">Street grid: on</option><option value="">Street grid: off</option></select>
@@ -58,7 +65,7 @@ const base = tiles('Base'), names = tiles('Reference');
 const map = new Deck({parent: document.getElementById('map'), initialViewState: view, controller: {dragRotate: false, touchRotate: false},
   onViewStateChange: ({viewState}) => { view = viewState; clearTimeout(timer); timer = setTimeout(recolor, 120); },
   onResize: () => { clearTimeout(timer); timer = setTimeout(recolor, 120); },
-  getTooltip: ({index, object, layer: l}) => l && l.id === 'viol' && object ? `${object[2]} ${object[3]}: breaks the grid` : l && l.id === 'bridges' && object ? `over the river: ${object.name}` : l && l.id === 'renamed' && object ? `${object.name} (today: ${object.old})` : l && l.id === 'pts' && index >= 0 ?
+  getTooltip: ({index, object, layer: l}) => l && l.id === 'viol' && object ? `${object[2]} ${object[3]}: breaks the grid` : l && l.id === 'call' && object ? object.text : l && l.id === 'bridges' && object ? `over the river: ${object.name}` : l && l.id === 'renamed' && object ? `${object.name} (today: ${object.old})` : l && l.id === 'pts' && index >= 0 ?
     `${num[l.props.ids[index]]} ${DATA.streets[sid[l.props.ids[index]]]}` : null,
   layers: [base, names]});
 
@@ -118,10 +125,12 @@ function recolor() {
     layers.push(new ScatterplotLayer({id: 'viol', pickable: true, data: VIOL.filter(v => v[0] >= x0 && v[0] <= x1 && v[1] >= y0 && v[1] <= y1),
       getPosition: v => [v[0], v[1]], filled: false, stroked: true, getLineColor: [255,255,255,150], lineWidthUnits: 'pixels', getLineWidth: 1,
       radiusUnits: 'pixels', getRadius: 5}));
+  if (window.overlay) layers.push(...overlay());
   map.setProps({layers});
 }
 document.getElementById('grid').onchange = document.getElementById('ori').onchange = document.getElementById('scale').onchange = recolor;
 recolor();
 </script>
+<script src="search.js"></script>
 </body>
 </html>

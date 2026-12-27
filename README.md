@@ -15,3 +15,5 @@ Renamed roads (`scripts/05_rename_roads.py`): OpenStreetMap roads that run along
 Rule violators: addresses more than ~3 blocks off same-direction neighbours on other streets, where a street has fewer than 10 of them. Left out of the grid and ringed on the map. West-side numbers are treated as negative so grids run smoothly through the dividing street.
 
 River lines only join nearby north-south road ends on the two banks. They are drawn for continuity; the two sides' numbering need not agree (hover to see both).
+
+Search and callouts (`docs/search.js`): address or street search (`?q=3330+erie` deep-links), and a hand-picked list of major streets highlighted where they run as a numbered street.
