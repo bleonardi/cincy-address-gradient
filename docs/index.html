@@ -30,7 +30,7 @@ html,body,#map{margin:0;height:100%;width:100%;background:#0b0d10;overflow:hidde
   <details><summary>Which streets become what</summary><div id="major"></div></details>
   <select id="ori"><option value="-1">All streets</option><option value="0">North–south streets only</option><option value="1">East–west streets only</option><option value="2">Curvy / short streets only</option></select>
   <select id="scale"><option value="rank">Color by rank in view</option><option value="linear">Color by value in view</option></select>
-  <select id="grid"><option value="roads">Street grid: on</option><option value="">Street grid: off</option><option value="core">River cores: numbered-street contours</option></select>
+  <select id="grid"><option value="roads">Street grid: on</option><option value="">Street grid: off</option><option value="core">River cores: numbered-street contours</option><option value="city">City-wide numbered lines</option></select>
   <div id="bar"></div><div id="ticks"></div>
   <details><summary>How well does it hold?</summary><table id="fit"></table>
   <small>Median R² of number ~ position in 500 m cells (N–S and E–W streets fit separately), by km from Fountain Sq. 1 = clean gradient.</small></details>
@@ -65,7 +65,7 @@ const base = tiles('Base'), names = tiles('Reference');
 const map = new Deck({parent: document.getElementById('map'), initialViewState: view, controller: {dragRotate: false, touchRotate: false},
   onViewStateChange: ({viewState}) => { view = viewState; clearTimeout(timer); timer = setTimeout(recolor, 120); },
   onResize: () => { clearTimeout(timer); timer = setTimeout(recolor, 120); },
-  getTooltip: ({index, object, layer: l}) => l && l.id === 'viol' && object ? `${object[2]} ${object[3]}: breaks the grid` : l && l.id === 'core' && object ? `${object.name} St contour (${object.town})` : l && l.id === 'call' && object ? object.text : l && l.id === 'bridges' && object ? `over the river: ${object.name}` : l && l.id === 'renamed' && object ? `${object.name} (today: ${object.old})` : l && l.id === 'pts' && index >= 0 ?
+  getTooltip: ({index, object, coordinate, layer: l}) => l && l.id === 'real' && object ? `${object.name} (today: ${object.old})` : l && l.id === 'viol' && object ? `${object[2]} ${object[3]}: breaks the grid` : l && l.id === 'core' && object ? `${object.name} St line${(r => r ? ` · here: ${r.old}` : '')(realName(coordinate))}` : l && l.id === 'call' && object ? object.text : l && l.id === 'bridges' && object ? `over the river: ${object.name}` : l && l.id === 'renamed' && object ? `${object.name} (today: ${object.old})` : l && l.id === 'pts' && index >= 0 ?
     `${num[l.props.ids[index]]} ${DATA.streets[sid[l.props.ids[index]]]}` : null,
   layers: [base, names]});
 
@@ -126,7 +126,8 @@ function recolor() {
       getPosition: v => [v[0], v[1]], filled: false, stroked: true, getLineColor: [255,255,255,150], lineWidthUnits: 'pixels', getLineWidth: 1,
       radiusUnits: 'pixels', getRadius: 5}));
   if (window.overlay) layers.push(...overlay());
-  if (document.getElementById('grid').value === 'core') layers.splice(2, layers.length, ...coreLayers());
+  const mode = document.getElementById('grid').value;
+  if (mode === 'core' || mode === 'city') layers.splice(2, layers.length, ...coreLayers(mode === 'city', x0, y0, x1, y1));
   map.setProps({layers});
 }
 document.getElementById('grid').onchange = document.getElementById('ori').onchange = document.getElementById('scale').onchange = recolor;
@@ -134,6 +135,7 @@ recolor();
 </script>
 <script src="major.js"></script>
 <script src="core.js"></script>
+<script src="city.js"></script>
 <script src="search.js"></script>
 </body>
 </html>

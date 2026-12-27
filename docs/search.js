@@ -32,17 +32,46 @@ function overlay() {
   return out;
 }
 
-// contour mode: only the basemap and numbered-street lines, coloured like elevation
-function coreLayers() {
-  const hue = k => color(.08 + .84 * Math.min(1, (k - 1) / 15));
-  const labels = [], seen = [];
-  for (const l of CORE.filter(l => !l.link).sort((a, b) => b.path.length - a.path.length)) {
-    const p = l.path[l.path.length >> 1], key = `${l.k}|${p[1] > 39.097 + .55 * (p[0] + 84.497)}`;  // one label per bank
-    if (!seen.includes(key)) { seen.push(key); labels.push({p, text: l.name, k: l.k}); }
+// contour modes: basemap and numbered-street lines, coloured like elevation; "city" adds lines beyond the river loops
+function coreLayers(city, x0, y0, x1, y1) {
+  const hue = k => color(.08 + .84 * Math.min(1, (k - 1) / (city ? 50 : 15)));
+  const inView = l => l.path.some(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
+  const data = city ? CORE.filter(l => !(l.link && l.k > 15)).concat(CITY) : CORE;  // outer faint rings would cover real lines
+  const labels = [], seen = new Set(), cell = Math.max(x1 - x0, y1 - y0) / 4;
+  for (const l of data.filter(l => !l.link && inView(l)).sort((a, b) => b.path.length - a.path.length)) {
+    const p = l.path[l.path.length >> 1], key = `${l.k}|${Math.floor(p[0] / cell)}|${Math.floor(p[1] / cell)}`;
+    if (!seen.has(key)) { seen.add(key); labels.push({p, text: l.name, k: l.k, n: l.path.length}); }
   }
-  return [new PathLayer({id: 'core', data: CORE, pickable: true, getPath: l => l.path, getColor: l => [...hue(l.k), l.link ? 140 : 255], widthUnits: 'pixels', getWidth: l => l.link ? 2 : 3, capRounded: true, jointRounded: true}),
-    new TextLayer({id: 'core-names', data: labels, characterSet: 'auto', getPosition: d => d.p, getText: d => d.text, getSize: 13, fontWeight: 700,
-      getColor: d => hue(d.k), background: true, getBackgroundColor: [11,13,16,235], backgroundPadding: [3,1]})];
+  const out = [new PathLayer({id: 'core', data, pickable: true, getPath: l => l.path, getColor: l => [...hue(l.k), l.link ? 140 : 255], widthUnits: 'pixels', getWidth: l => l.link ? 2 : city ? 2 : 3, capRounded: true, jointRounded: true, updateTriggers: {getColor: city, getWidth: city}})];
+  // zoomed in: the real streets that would take a number, labelled with today's name
+  if (view.zoom >= 14) {
+    const real = ROADS.filter(r => r.a === 0 && inView(r)), one = new Map();
+    for (const r of real) {
+      const p = r.path[r.path.length >> 1], key = `${r.name}|${r.old}`;
+      if (p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1 && !(one.get(key)?.n >= r.path.length))
+        one.set(key, {p, n: r.path.length, text: changed(r) ? `${r.name} · ${r.old}` : r.old});
+    }
+    out.push(new PathLayer({id: 'real', data: real, pickable: true, getPath: r => r.path, getColor: [255,255,255,170], widthUnits: 'pixels', getWidth: 2}),
+      new TextLayer({id: 'real-names', data: [...one.values()], characterSet: 'auto', getPosition: d => d.p, getText: d => d.text, getSize: 12, getColor: [255,255,255], background: true, getBackgroundColor: [11,13,16,225], backgroundPadding: [3,1],
+        extensions: [new deck.CollisionFilterExtension()], collisionTestProps: {sizeScale: 2}, getCollisionPriority: d => Math.min(1000, d.n)}));
+  }
+  out.push(new TextLayer({id: 'core-names', data: labels, characterSet: 'auto', getPosition: d => d.p, getText: d => d.text, getSize: 13, fontWeight: 700, getColor: d => hue(d.k), background: true, getBackgroundColor: [11,13,16,235], backgroundPadding: [3,1],
+    extensions: [new deck.CollisionFilterExtension()], collisionTestProps: {sizeScale: 1.6}, getCollisionPriority: d => Math.min(1000, d.n), updateTriggers: {getColor: city}}));
+  return out;
+}
+
+const changed = r => !new RegExp(`\\b${parseInt(r.name)}(st|nd|rd|th)\\b`, 'i').test(r.old);
+
+// hover text: the real street under a numbered line, if one runs within 120 m
+function realName([x, y]) {
+  let best = null, d = 120;
+  for (const r of ROADS) if (r.a === 0) for (let i = 1; i < r.path.length; i++) {
+    const [ax, ay] = r.path[i - 1], [bx, by] = r.path[i];
+    const px = (x - ax) * 86400, py = (y - ay) * 110950, dx = (bx - ax) * 86400, dy = (by - ay) * 110950;
+    const t = Math.max(0, Math.min(1, (px * dx + py * dy) / (dx * dx + dy * dy || 1))), e = Math.hypot(px - t * dx, py - t * dy);
+    if (e < d) { d = e; best = r; }
+  }
+  return best;
 }
 
 function fit(points) {
@@ -118,10 +147,12 @@ for (const c of CALLS) {
 }
 document.getElementById('find').onsubmit = e => { e.preventDefault(); document.activeElement.blur(); search(document.getElementById('q').value); };
 document.getElementById('call').onchange = recolor;
+const frames = {core: [[-84.545, 39.066], [-84.445, 39.125]], city: [[-84.66, 39.03], [-84.36, 39.22]]};
 document.getElementById('grid').onchange = e => {
-  if (e.target.value !== 'core') return recolor();
-  found = null; fit([[-84.545, 39.066], [-84.445, 39.125]]);
+  if (!frames[e.target.value]) return recolor();
+  found = null; fit(frames[e.target.value]);
 };
-if (new URLSearchParams(location.search).get('mode') === 'core') { document.getElementById('grid').value = 'core'; fit([[-84.545, 39.066], [-84.445, 39.125]]); }
+const mode = new URLSearchParams(location.search).get('mode');
+if (frames[mode]) { document.getElementById('grid').value = mode; fit(frames[mode]); }
 const q = new URLSearchParams(location.search).get('q');
 if (q) { document.getElementById('q').value = q; search(q); } else recolor();
