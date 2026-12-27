@@ -17,7 +17,7 @@ K, ORIGIN = np.array([KX, KY]), np.array([LON0, LAT0])
 # town -> (west, south, east, north), highest street drawn
 CORES = {"CINC": ((-84.530, 39.096, -84.500, 39.117), 15), "COVINGTON": ((-84.530, 39.064, -84.495, 39.093), 20),
          "NEWPORT": ((-84.505, 39.074, -84.475, 39.099), 15), "DAYTON": ((-84.482, 39.104, -84.452, 39.122), 11),
-         "BELLEVUE": ((-84.492, 39.092, -84.470, 39.112), 9), "LUDLOW": ((-84.562, 39.084, -84.532, 39.100), 9)}
+         "LUDLOW": ((-84.562, 39.084, -84.532, 39.100), 9)}
 
 # river centreline points (cached by 06_bridge_river.py)
 river = np.vstack([(np.array([(n["lon"], n["lat"]) for n in w["geometry"]]) - ORIGIN) * K
@@ -125,7 +125,7 @@ for town, ((w, s, e, n), top) in CORES.items():
                 lines.append({"k": k, "town": town, "name": ordinal(k), "path": np.round(q / K + ORIGIN, 5).tolist()})
                 count += 1
 
-    real += numbered
+    real += [(town, k, c) for k, c in numbered]
     # check against the real numbered streets, which were not used in the fit
     err = []
     for k, c in numbered:
@@ -136,9 +136,19 @@ for town, ((w, s, e, n), top) in CORES.items():
     print(f"{town}: {len(use)} avenues, {count} lines, {note}")
 # Loops: rings around a spine down the middle of the river. Each ring is the one inside it plus a positive
 # step, so rings cannot cross. Steps come from the town lines above where they exist.
-A, M, B = ((np.array(p) - ORIGIN) * K for p in ((-84.517, 39.0935), (-84.494, 39.0975), (-84.468, 39.1135)))
-u = np.linspace(0, 1, 90)[:, None]
-spine = (1 - u) ** 2 * A + 2 * u * (1 - u) * (2 * M - (A + B) / 2) + u ** 2 * B
+# (river centreline points, heavily smoothed so the rings do not fold)
+mid = (np.array([(-84.522, 39.0912), (-84.510, 39.0930), (-84.498, 39.0980), (-84.486, 39.1105), (-84.475, 39.1192),
+                 (-84.466, 39.1208)]) - ORIGIN) * K
+along = np.r_[0, np.cumsum(np.linalg.norm(np.diff(mid, axis=0), axis=1))]
+pad = 40
+step = along[-1] / 89
+at = np.arange(-pad, 90 + pad) * step
+ends = [(mid[1] - mid[0]) / along[1], (mid[-1] - mid[-2]) / (along[-1] - along[-2])]
+dense = np.c_[np.interp(at, along, mid[:, 0]), np.interp(at, along, mid[:, 1])]
+dense[at < 0] = mid[0] + ends[0] * at[at < 0, None]
+dense[at > along[-1]] = mid[-1] + ends[1] * (at[at > along[-1], None] - along[-1])
+bell = np.exp(-0.5 * (np.arange(-pad, pad + 1) / 15) ** 2)
+spine = np.column_stack([np.convolve(dense[:, i], bell / bell.sum(), mode="valid") for i in (0, 1)])
 tan = np.gradient(spine, axis=0)
 tan /= np.linalg.norm(tan, axis=1)[:, None]
 left = np.c_[-tan[:, 1], tan[:, 0]]
@@ -202,5 +212,21 @@ def crossings(p, q):
 closed = [np.vstack([origin + ray * r[:, None], origin[:1] + ray[:1] * r[0]]) for r in radius]
 print(f"{len(closed)} loops, crossings between loops: {sum(crossings(p, q) for i, p in enumerate(closed) for q in closed[i + 1:])}")
 print(f"loop vs town lines: median {np.median(fits) * 1000:.0f} m")
+# check the finished loops against the real numbered streets
+def away(c, loop):
+    a, d = loop[:-1], np.diff(loop, axis=0)
+    t = np.clip(((c - a) * d).sum(1) / np.maximum((d * d).sum(1), 1e-12), 0, 1)
+    return np.linalg.norm(a + d * t[:, None] - c, axis=1).min()
+
+
+numbers = sorted({r["k"] for r in rings})
+miss = defaultdict(list)
+for town, k, c in real:
+    d = np.array([away(c, q) for q in closed])
+    (i, j) = np.argsort(d)[:2]
+    est = (numbers[i] * d[j] + numbers[j] * d[i]) / (d[i] + d[j])
+    miss[town].append(est - k)
+for town, e in miss.items():
+    print(f"  loops vs real streets, {town}: median {np.median(e):+.1f}, median abs {np.median(np.abs(e)):.1f} (n={len(e)})")
 lines = rings
 (ROOT / "docs" / "core.js").write_text("window.CORE=" + json.dumps(lines, separators=(",", ":")), encoding="utf-8")
