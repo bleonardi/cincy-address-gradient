@@ -19,3 +19,5 @@ River lines only join nearby north-south road ends on the two banks. They are dr
 Search and callouts (`docs/search.js`): address or street search (`?q=3330+erie` deep-links), and a hand-picked list of major streets highlighted where they run as a numbered street.
 
 River-core contour mode (`scripts/07_core_contours.py`, `?mode=core`): numbered-street iso-lines only, fitted to avenues that count away from the numbered streets (or the river). East/West blocks are left out.
+
+The core contours are then turned into nested loops around the river (each loop is the one inside it plus a positive step, so they cannot cross). Bright stretches follow the address fit; faint ones are only the connecting loop.

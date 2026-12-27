@@ -23,7 +23,7 @@ CORES = {"CINC": ((-84.530, 39.096, -84.500, 39.117), 15), "COVINGTON": ((-84.53
 river = np.vstack([(np.array([(n["lon"], n["lat"]) for n in w["geometry"]]) - ORIGIN) * K
                    for w in json.loads((ROOT / "data" / "raw" / "river.json").read_text(encoding="utf-8"))["elements"]])
 
-lines = []
+lines, real = [], []
 for town, ((w, s, e, n), top) in CORES.items():
     lo, hi = (np.array([w, s]) - ORIGIN) * K, (np.array([e, n]) - ORIGIN) * K
     inside = lambda p: np.all((p >= lo) & (p <= hi), axis=-1)
@@ -125,6 +125,7 @@ for town, ((w, s, e, n), top) in CORES.items():
                 lines.append({"k": k, "town": town, "name": ordinal(k), "path": np.round(q / K + ORIGIN, 5).tolist()})
                 count += 1
 
+    real += numbered
     # check against the real numbered streets, which were not used in the fit
     err = []
     for k, c in numbered:
@@ -133,4 +134,73 @@ for town, ((w, s, e, n), top) in CORES.items():
             err.append(v[node] / 100 - k)
     note = f"median error {np.median(err):+.1f}, median abs {np.median(np.abs(err)):.1f} streets (n={len(err)})" if err else "no numbered streets to check"
     print(f"{town}: {len(use)} avenues, {count} lines, {note}")
+# Loops: rings around a spine down the middle of the river. Each ring is the one inside it plus a positive
+# step, so rings cannot cross. Steps come from the town lines above where they exist.
+A, M, B = ((np.array(p) - ORIGIN) * K for p in ((-84.517, 39.0935), (-84.494, 39.0975), (-84.468, 39.1135)))
+u = np.linspace(0, 1, 90)[:, None]
+spine = (1 - u) ** 2 * A + 2 * u * (1 - u) * (2 * M - (A + B) / 2) + u ** 2 * B
+tan = np.gradient(spine, axis=0)
+tan /= np.linalg.norm(tan, axis=1)[:, None]
+left = np.c_[-tan[:, 1], tan[:, 0]]
+turn = lambda d, t: np.c_[d[0] * np.cos(t) - d[1] * np.sin(t), d[0] * np.sin(t) + d[1] * np.cos(t)]
+cap = np.linspace(0, np.pi, 50)[1:-1]
+# clockwise: north bank west to east, round the east end, south bank back, round the west end
+origin = np.vstack([spine, np.repeat(spine[-1:], len(cap), 0), spine[::-1], np.repeat(spine[:1], len(cap), 0)])
+ray = np.vstack([left, turn(left[-1], -cap), -left[::-1], turn(-left[0], -cap)])
+J = len(ray)
+
+
+def hits(path, j):
+    """Distances along ray j at which it crosses a path."""
+    a, d = path[:-1] - origin[j], np.diff(path, axis=0)
+    den = ray[j, 0] * d[:, 1] - ray[j, 1] * d[:, 0]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r = (a[:, 0] * d[:, 1] - a[:, 1] * d[:, 0]) / den
+        w = (a[:, 0] * ray[j, 1] - a[:, 1] * ray[j, 0]) / den
+    return r[(den != 0) & (w >= 0) & (w <= 1) & (r > 0.1) & (r < 3.8)]
+
+
+def around(values, fallback):
+    """Fill the gaps in a ring of values by interpolation, then smooth it."""
+    ok = np.flatnonzero(~np.isnan(values))
+    full = np.interp(np.arange(J), ok, values[ok], period=J) if len(ok) else np.full(J, fallback)
+    g = np.exp(-0.5 * (np.arange(-18, 19) / 7) ** 2)
+    return np.convolve(np.r_[full[-18:], full, full[:18]], g / g.sum(), mode="valid")
+
+
+paths = {k: [(np.array(l["path"]) - ORIGIN) * K for l in lines if l["k"] == k] for k in sorted({l["k"] for l in lines})}
+rings, radius, fits = [], None, []
+for k in [k for k in paths if k >= 2]:
+    seen = np.full(J, np.nan)
+    for j in range(J):
+        h = np.concatenate([hits(q, j) for q in paths[k]])
+        if len(h):
+            seen[j] = np.median(h)
+    if radius is None:
+        r = np.maximum(around(seen, 0.5), 0.25)
+    else:
+        step = np.clip(seen - radius[-1], 0.05, 0.3)
+        r = radius[-1] + around(step, 0.14)
+    radius = (radius or []) + [r]
+    fits += list(np.abs(r - seen)[~np.isnan(seen)])
+    loop = origin + ray * r[:, None]
+    loop, have = np.vstack([loop, loop[:1]]), np.r_[~np.isnan(seen), ~np.isnan(seen[:1])]
+    start = 0
+    for i in range(1, len(loop)):
+        if i == len(loop) - 1 or have[i + 1] != have[start + 1]:
+            rings.append({"k": k, "name": ordinal(k), "link": not bool(have[start + 1]),
+                          "path": np.round(loop[start:i + 1] / K + ORIGIN, 5).tolist()})
+            start = i
+
+
+def crossings(p, q):
+    cross = lambda a, b: a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
+    a, b, c, d = p[:-1, None], p[1:, None], q[None, :-1], q[None, 1:]
+    return int(((cross(b - a, c - a) * cross(b - a, d - a) < 0) & (cross(d - c, a - c) * cross(d - c, b - c) < 0)).sum())
+
+
+closed = [np.vstack([origin + ray * r[:, None], origin[:1] + ray[:1] * r[0]]) for r in radius]
+print(f"{len(closed)} loops, crossings between loops: {sum(crossings(p, q) for i, p in enumerate(closed) for q in closed[i + 1:])}")
+print(f"loop vs town lines: median {np.median(fits) * 1000:.0f} m")
+lines = rings
 (ROOT / "docs" / "core.js").write_text("window.CORE=" + json.dumps(lines, separators=(",", ":")), encoding="utf-8")

@@ -36,11 +36,11 @@ function overlay() {
 function coreLayers() {
   const hue = k => color(.08 + .84 * Math.min(1, (k - 1) / 15));
   const labels = [], seen = [];
-  for (const l of [...CORE].sort((a, b) => b.path.length - a.path.length)) {
-    const p = l.path[l.path.length >> 1], key = l.town + l.k;
+  for (const l of CORE.filter(l => !l.link).sort((a, b) => b.path.length - a.path.length)) {
+    const p = l.path[l.path.length >> 1], key = `${l.k}|${p[1] > 39.097 + .55 * (p[0] + 84.497)}`;  // one label per bank
     if (!seen.includes(key)) { seen.push(key); labels.push({p, text: l.name, k: l.k}); }
   }
-  return [new PathLayer({id: 'core', data: CORE, pickable: true, getPath: l => l.path, getColor: l => hue(l.k), widthUnits: 'pixels', getWidth: 3, capRounded: true, jointRounded: true}),
+  return [new PathLayer({id: 'core', data: CORE, pickable: true, getPath: l => l.path, getColor: l => [...hue(l.k), l.link ? 140 : 255], widthUnits: 'pixels', getWidth: l => l.link ? 2 : 3, capRounded: true, jointRounded: true}),
     new TextLayer({id: 'core-names', data: labels, characterSet: 'auto', getPosition: d => d.p, getText: d => d.text, getSize: 13, fontWeight: 700,
       getColor: d => hue(d.k), background: true, getBackgroundColor: [11,13,16,235], backgroundPadding: [3,1]})];
 }
@@ -120,8 +120,8 @@ document.getElementById('find').onsubmit = e => { e.preventDefault(); document.a
 document.getElementById('call').onchange = recolor;
 document.getElementById('grid').onchange = e => {
   if (e.target.value !== 'core') return recolor();
-  found = null; fit([[-84.535, 39.070], [-84.465, 39.117]]);
+  found = null; fit([[-84.545, 39.066], [-84.445, 39.125]]);
 };
-if (new URLSearchParams(location.search).get('mode') === 'core') { document.getElementById('grid').value = 'core'; fit([[-84.535, 39.070], [-84.465, 39.117]]); }
+if (new URLSearchParams(location.search).get('mode') === 'core') { document.getElementById('grid').value = 'core'; fit([[-84.545, 39.066], [-84.445, 39.125]]); }
 const q = new URLSearchParams(location.search).get('q');
 if (q) { document.getElementById('q').value = q; search(q); } else recolor();
