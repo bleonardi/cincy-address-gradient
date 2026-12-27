@@ -150,7 +150,7 @@ for old, pts in chains(ways):
         found = runs([along_contour(best, p, t) for p, t in zip(s, tan)])
         for i, j, val in found:
             k = int(round(val))
-            if k >= 1 or o == 1:
+            if (k >= 1 or o == 1) and not (o == 0 and (bare(old), k) in SKIP):
                 roads.append({"k": k, "a": o, "name": block(k, signed) if o else f"{ordinal(k)} St", "old": old, "path": lonlat(s[i:j + 1])})
                 digits = "".join(c for c in old if c.isdigit())
                 if not o and digits and old.endswith("Street") and np.hypot(*s[i]) < 5:
