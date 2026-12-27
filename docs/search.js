@@ -1,20 +1,21 @@
 // Address / street search and callouts for major streets that become numbered streets
-const MAJOR = ['Madison Road','Erie Avenue','Observatory Avenue','Wasson Road','Dana Avenue','William Howard Taft Road','McMillan Street',
-  'Martin Luther King Drive','Ludlow Avenue','Hopple Street','Linwood Avenue','Montgomery Road','Smith Road','Glenway Avenue','Warsaw Avenue'];
 const metres = p => p.slice(1).reduce((s, q, i) => s + Math.hypot((q[0] - p[i][0]) * 86400, (q[1] - p[i][1]) * 110950), 0);
 const short = s => s.replace(/ Road$/, ' Rd').replace(/ Avenue$/, ' Ave').replace(/ Street$/, ' St').replace(/ Drive$/, ' Dr');
-const bare = s => s.replace(/^(East|West|North|South) /, '').replace(/ (East|West)$/, '').replace(' Jr ', ' ').replace(' Junior ', ' ');
+const ord = k => k + (k % 100 >= 10 && k % 100 <= 20 ? 'th' : ['th', 'st', 'nd', 'rd'][k % 10] || 'th');
+const span = ks => (ks.length > 1 ? `${ord(ks[0])}–${ord(ks[ks.length - 1])}` : ord(ks[0])) + ' St';
 
-// street -> its stretches that run as a numbered street, grouped by number (200 m or more)
-const CALLS = MAJOR.map(name => {
-  const by = {};
-  for (const r of ROADS) if (r.a === 0 && bare(r.old) === name && r.path[0][1] > 39.098) (by[r.k] ||= []).push(r);
-  const groups = Object.values(by).map(rs => ({name, k: rs[0].k, st: rs[0].name, rs, m: rs.reduce((s, r) => s + metres(r.path), 0),
-    longest: rs.reduce((a, b) => metres(a.path) > metres(b.path) ? a : b)})).filter(g => g.m >= 200).sort((a, b) => a.k - b.k);
-  return {name, groups};
-}).filter(c => c.groups.length);
-const callPaths = CALLS.flatMap(c => c.groups.flatMap(g => g.rs.map(r => ({path: r.path, text: `${g.name} → ${g.st}`}))));
-const callLabels = CALLS.flatMap(c => c.groups.map(g => ({p: g.longest.path[g.longest.path.length >> 1], text: `${short(c.name)} → ${g.st}`, m: g.m})));
+// major streets (from 05_rename_roads.py): one highlight per stretch, one label per street per neighbourhood
+const callPaths = MAJORS.map(m => ({path: m.path, text: `${m.name} → ${span(m.ks)}`}));
+const callLabels = [];
+for (const m of [...MAJORS].sort((a, b) => b.n - a.n)) {
+  const p = m.path[m.path.length >> 1];
+  const near = callLabels.find(l => l.name === m.name && Math.hypot((l.p[0] - p[0]) * 86400, (l.p[1] - p[1]) * 110950) < 1500);
+  if (near) near.ks = [...new Set([...near.ks, ...m.ks])].sort((a, b) => a - b);
+  else callLabels.push({name: m.name, p, ks: [...m.ks], n: m.n});
+}
+for (const l of callLabels) l.text = `${short(l.name)} → ${span(l.ks)}`;
+const CALLS = [...new Set(MAJORS.map(m => m.name))].map(name => ({name, parts: MAJORS.filter(m => m.name === name),
+  text: [...new Set(callLabels.filter(l => l.name === name).sort((a, b) => a.ks[0] - b.ks[0]).map(l => span(l.ks).replace(' St', '')))].join(', ')}));
 
 let found = null;  // {pins: [[lon,lat]], paths: [...], label}
 function overlay() {
@@ -23,7 +24,7 @@ function overlay() {
     out.push(new PathLayer({id: 'call', data: callPaths, pickable: true, getPath: d => d.path, getColor: [255,235,60], widthUnits: 'pixels', getWidth: 5, capRounded: true}),
       new TextLayer({id: 'call-names', data: callLabels, characterSet: 'auto', getPosition: d => d.p, getText: d => d.text, getSize: 13, fontWeight: 700, getColor: [20,20,20],
         background: true, getBackgroundColor: [255,235,60], backgroundPadding: [4,2], extensions: [new deck.CollisionFilterExtension()],
-        collisionTestProps: {sizeScale: 2}, getCollisionPriority: d => Math.min(1000, d.m / 5)}));
+        collisionTestProps: {sizeScale: 2}, getCollisionPriority: d => Math.min(1000, d.n)}));
   if (found) out.push(new PathLayer({id: 'found-path', data: found.paths, getPath: d => d, getColor: [255,255,255], widthUnits: 'pixels', getWidth: 6, capRounded: true}),
     new ScatterplotLayer({id: 'found', data: found.pins, getPosition: d => d, filled: false, stroked: true, getLineColor: [255,255,255], lineWidthUnits: 'pixels', getLineWidth: 3, radiusUnits: 'pixels', getRadius: 13}),
     new TextLayer({id: 'found-label', data: found.pins.slice(0, 1), characterSet: 'auto', getPosition: d => d, getText: () => found.label, getSize: 14, getPixelOffset: [0, 30],
@@ -98,8 +99,8 @@ function search(q) {
 
 for (const c of CALLS) {
   const b = document.createElement('button');
-  b.textContent = `${short(c.name)} → ${c.groups.map(g => g.st.replace(' St', '')).join(', ')}`;
-  b.onclick = () => { found = null; fit(c.groups.flatMap(g => g.rs.flatMap(r => r.path))); };
+  b.textContent = `${short(c.name)} → ${c.text}`;
+  b.onclick = () => { found = null; fit(c.parts.flatMap(m => m.path)); };
   document.getElementById('major').append(b);
 }
 document.getElementById('find').onsubmit = e => { e.preventDefault(); document.activeElement.blur(); search(document.getElementById('q').value); };

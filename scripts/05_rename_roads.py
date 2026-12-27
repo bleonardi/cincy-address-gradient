@@ -4,7 +4,7 @@ A road gets "Nth St" where it runs along the contour of north-south house number
 "N00 E/W block" where it runs along the contour of east-west house numbers.
 Road shapes: OpenStreetMap via Overpass (cached in data/raw/roads.json).
 """
-import json, runpy, urllib.parse, urllib.request
+import json, re, runpy, urllib.parse, urllib.request
 from pathlib import Path
 import numpy as np
 
@@ -55,41 +55,109 @@ def along_contour(v, p, t):
     return v[(i, j)] / 100
 
 
-def rename(s, tan, old, o):
-    """Append the runs of this road that follow the o-contour (0: numbered street, 1: block)."""
-    # use the town whose addresses cover most of this road
-    best, signed = max(surfaces[o], key=lambda v: sum((int(round(p[0] / STEP)), int(round(p[1] / STEP))) in v[0] for p in s[::3]))
-    vals = [along_contour(best, p, t) for p, t in zip(s, tan)]
-    run = []
-    for p, val in list(zip(s, vals)) + [(None, None)]:
-        if val is not None and (not run or abs(val - np.median([r[1] for r in run])) < 1):
-            run.append((p, val))
+def chains(ways):
+    """Join OSM ways of one street end to end (straightest continuation), so names don't restart per block."""
+    by = {}
+    for n, w in enumerate(ways):
+        pts = [(q["lon"], q["lat"]) for q in w.get("geometry", [])]
+        if len(pts) > 1:
+            by.setdefault(w.get("tags", {}).get("name") or f"unnamed road #{n}", []).append(pts)
+    heading = lambda a, b: np.subtract(b, a) / max(np.linalg.norm(np.subtract(b, a)), 1e-12)
+    for name, parts in by.items():
+        ends = {}
+        for i, part in enumerate(parts):
+            for q in (part[0], part[-1]):
+                ends.setdefault(q, []).append(i)
+        used = set()
+        for i in sorted(range(len(parts)), key=lambda i: -len(parts[i])):
+            if i in used:
+                continue
+            used.add(i)
+            path = list(parts[i])
+            for _ in range(2):
+                while True:
+                    options = [(np.dot(heading(path[-2], path[-1]), heading(c[0], c[1])), j, c)
+                               for j in ends.get(path[-1], []) if j not in used
+                               for c in [parts[j] if parts[j][0] == path[-1] else parts[j][::-1]]]
+                    if not options:
+                        break
+                    turn, j, c = max(options)
+                    if turn < 0:
+                        break
+                    used.add(j)
+                    path += c[1:]
+                path.reverse()
+            yield name.split(" #")[0], np.array([((x - LON0) * KX, (y - LAT0) * KY) for x, y in path])
+
+
+def runs(vals, gap=10):
+    """Index ranges with one street number. Gaps up to ~400 m (curves, jogs) are bridged."""
+    out = []
+    for i, v in enumerate(vals):
+        if v is None:
             continue
-        if len(run) >= 3:  # at least ~80 m
-            k = int(round(float(np.median([r[1] for r in run]))))
-            if k >= 1 or o == 1:
-                roads.append({"k": k, "a": o, "name": block(k, signed) if o else f"{ordinal(k)} St", "old": old,
-                              "path": [[round(float(LON0 + q[0] / KX), 5), round(float(LAT0 + q[1] / KY), 5)] for q, _ in run]})
-                head = old.split()
-                digits = "".join(c for c in old if c.isdigit())
-                if not o and digits and head[-1] == "Street" and np.hypot(*run[0][0]) < 5:
-                    check.append(k - int(digits))
-        run = [(p, val)] if val is not None else []
+        last = out[-1] if out else None
+        if last and i - last[1] <= gap and abs(v - np.median(last[2])) < 1.5:
+            last[1] = i
+            last[2].append(v)
+        else:
+            out.append([i, i, [v]])
+    return [(i, j, float(np.median(v))) for i, j, v in out if len(v) >= 3]
 
 
-roads, check = [], []
-for w in ways:
-    pts = np.array([((n["lon"] - LON0) * KX, (n["lat"] - LAT0) * KY) for n in w.get("geometry", [])])
-    if len(pts) < 2:
-        continue
+lonlat = lambda pts: [[round(float(LON0 + q[0] / KX), 5), round(float(LAT0 + q[1] / KY), 5)] for q in pts]
+MAJOR = ["Erie Avenue", "Observatory Avenue", "Wasson Road", "Dana Avenue", "William Howard Taft Road", "McMillan Street",
+         "Martin Luther King Drive", "Ludlow Avenue", "Hopple Street", "Linwood Avenue", "Montgomery Road", "Smith Road",
+         "Glenway Avenue", "Warsaw Avenue"]
+SKIP = {("Observatory Avenue", 14)}  # an East Hyde Park pocket that counts on its own
+
+
+def bare(name):
+    return re.sub(r"^(East|West|North|South) | (East|West)$", "", name).replace(" Jr ", " ").replace(" Junior ", " ")
+
+
+def callout(name, s, found):
+    """One continuous highlight per stretch of a major street, from its first to last numbered part."""
+    found = [(i, j, int(round(k))) for i, j, k in found if int(round(k)) >= 1 and (name, int(round(k))) not in SKIP]
+    groups = []
+    for r in found:
+        if groups and r[0] - groups[-1][-1][1] <= 30:  # 1.2 km
+            groups[-1].append(r)
+        else:
+            groups.append([r])
+    for g in groups:
+        length = {}
+        for i, j, k in g:
+            length[k] = length.get(k, 0) + j - i
+        total = sum(length.values())
+        pts = s[g[0][0]:g[-1][1] + 1]
+        if total < 7 or pts[0][1] < -0.4:  # under ~280 m, or across the river
+            continue
+        ks = sorted(k for k, n in length.items() if n >= 0.2 * total)
+        majors.append({"name": name, "ks": ks, "n": total, "path": lonlat(pts)})
+
+
+roads, check, majors = [], [], []
+for old, pts in chains(ways):
     s = sample(pts)
     if len(s) < 3:
         continue
     tan = np.gradient(s, axis=0)
     tan /= np.maximum(np.linalg.norm(tan, axis=1), 1e-9)[:, None]
-    old = w.get("tags", {}).get("name", "unnamed road")
     for o in (0, 1):
-        rename(s, tan, old, o)
+        # use the town whose addresses cover most of this road
+        best, signed = max(surfaces[o], key=lambda v: sum((int(round(p[0] / STEP)), int(round(p[1] / STEP))) in v[0] for p in s[::3]))
+        found = runs([along_contour(best, p, t) for p, t in zip(s, tan)])
+        for i, j, val in found:
+            k = int(round(val))
+            if k >= 1 or o == 1:
+                roads.append({"k": k, "a": o, "name": block(k, signed) if o else f"{ordinal(k)} St", "old": old, "path": lonlat(s[i:j + 1])})
+                digits = "".join(c for c in old if c.isdigit())
+                if not o and digits and old.endswith("Street") and np.hypot(*s[i]) < 5:
+                    check.append(k - int(digits))
+        if o == 0 and bare(old) in MAJOR:
+            callout(bare(old), s, found)
+(ROOT / "docs" / "major.js").write_text("window.MAJORS=" + json.dumps(majors, separators=(",", ":")), encoding="utf-8")
 d = np.array(check)
 print(f"{len(ways)} ways -> {len(roads)} renamed pieces")
 if len(d):
