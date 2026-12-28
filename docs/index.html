@@ -39,6 +39,7 @@ html,body,#map{margin:0;height:100%;width:100%;background:#0b0d10;overflow:hidde
 <script src="roads.js"></script>
 <script src="violators.js"></script>
 <script src="bridges.js"></script>
+<script src="major.js"></script>
 <script>
 const {Deck, TileLayer, BitmapLayer, ScatterplotLayer, TextLayer, PathLayer} = deck;
 const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -69,6 +70,34 @@ const map = new Deck({parent: document.getElementById('map'), initialViewState: 
     `${num[l.props.ids[index]]} ${DATA.streets[sid[l.props.ids[index]]]}` : null,
   layers: [base, names]});
 
+// One line per number per neighbourhood: a side-by-side street within 350 m of a longer one is left off.
+// Major (yellow) streets win, then whichever street carries that number the farthest.
+const GRID = (() => {
+  const len = p => p.slice(1).reduce((t, q, i) => t + Math.hypot((q[0] - p[i][0]) * 86400, (q[1] - p[i][1]) * 110950), 0);
+  const groups = {};
+  for (const r of ROADS) if (r.a === 0) (groups[`${r.k}|${r.old}`] ||= {k: r.k, old: r.old, parts: [], len: 0}).parts.push(r);
+  for (const g of Object.values(groups)) {
+    g.len = g.parts.reduce((t, r) => t + len(r.path), 0);
+    g.major = MAJORS.some(m => m.name === g.old && m.ks.includes(g.k));
+  }
+  const kept = {}, drop = new Set();  // number -> segments already drawn, in metres
+  const xy = ([x, y]) => [x * 86400, y * 110950];
+  const beside = (p, segs) => segs.some(([ax, ay, bx, by]) => {
+    const dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((p[0] - ax) * dx + (p[1] - ay) * dy) / (dx * dx + dy * dy || 1)));
+    const ex = p[0] - ax - t * dx, ey = p[1] - ay - t * dy, d = Math.hypot(ex, ey);
+    return d > 40 && d < 350 && Math.abs(ex * dx + ey * dy) < .5 * d * Math.hypot(dx, dy);  // off to the side, not further along
+  });
+  for (const g of Object.values(groups).sort((a, b) => b.major - a.major || b.len - a.len)) {
+    const segs = kept[g.k] ||= [], mine = [];
+    for (const r of g.parts) {
+      if (!g.major && beside(xy(r.path[r.path.length >> 1]), segs)) drop.add(r);
+      else r.path.slice(1).forEach((q, i) => mine.push([...xy(r.path[i]), ...xy(q)]));
+    }
+    segs.push(...mine);
+  }
+  return ROADS.filter(r => !drop.has(r));
+})();
+
 // Hypothetical streets: fewer lines when zoomed out, one label per line near the middle of the view
 function renamed(x0, y0, x1, y1, data) {
   const hues = [[255,92,92],[255,176,59],[240,230,80],[90,220,130],[80,180,255],[200,130,255]];
@@ -90,7 +119,7 @@ function renamed(x0, y0, x1, y1, data) {
 function phantom(x0, y0, x1, y1) {
   if (!document.getElementById('grid').value) return [];
   return [new PathLayer({id: 'bridges', data: BRIDGES, pickable: true, getPath: b => b.path, getColor: [90,190,255,120], widthUnits: 'pixels', getWidth: 2}),
-    ...renamed(x0, y0, x1, y1, ROADS)];
+    ...renamed(x0, y0, x1, y1, GRID)];
 }
 
 function recolor() {
@@ -133,7 +162,6 @@ function recolor() {
 document.getElementById('grid').onchange = document.getElementById('ori').onchange = document.getElementById('scale').onchange = recolor;
 recolor();
 </script>
-<script src="major.js"></script>
 <script src="core.js"></script>
 <script src="city.js"></script>
 <script src="search.js"></script>
