@@ -26,11 +26,17 @@ html,body,#map{margin:0;height:100%;width:100%;background:#0b0d10;overflow:hidde
   <b>House numbers</b> <span id="count"></span>
   <form id="find"><input type="search" id="q" placeholder="3435 Erie, or Madison Rd" autocomplete="off"></form>
   <div id="hits"></div>
-  <label><input type="checkbox" id="call" checked> Major streets as ___th St</label>
-  <details><summary>Which streets become what</summary><div id="major"></div></details>
-  <select id="ori"><option value="-1">All streets</option><option value="0">North–south streets only</option><option value="1">East–west streets only</option><option value="2">Curvy / short streets only</option></select>
-  <select id="scale"><option value="rank">Color by rank in view</option><option value="linear">Color by value in view</option></select>
-  <select id="grid"><option value="roads">Street grid: on</option><option value="">Street grid: off</option><option value="core">River cores: numbered-street contours</option><option value="city">Cincinnati-wide numbered lines</option></select>
+  <select id="grid"><option value="roads">Map: houses and streets</option><option value="core">River cores: numbered streets</option><option value="city">Cincinnati-wide numbered lines</option></select>
+  <div id="toggles">
+    <label><input type="checkbox" id="dots" checked> Houses</label><br>
+    <label><input type="checkbox" id="ew" checked> Numbered streets (mostly E–W)</label><br>
+    <label><input type="checkbox" id="ns" checked> Blocks (mostly N–S)</label><br>
+    <label><input type="checkbox" id="call" checked> Highlight major streets</label>
+    <details><summary>Which streets become what</summary><div id="major"></div></details>
+    <details><summary>Dot options</summary>
+    <select id="ori"><option value="-1">All streets</option><option value="0">North–south streets only</option><option value="1">East–west streets only</option><option value="2">Curvy / short streets only</option></select>
+    <select id="scale"><option value="rank">Color by rank in view</option><option value="linear">Color by value in view</option></select></details>
+  </div>
   <div id="bar"></div><div id="ticks"></div>
   <details><summary>How well does it hold?</summary><table id="fit"></table>
   <small>Median R² of number ~ position in 500 m cells (N–S and E–W streets fit separately), by km from Fountain Sq. 1 = clean gradient.</small></details>
@@ -66,7 +72,7 @@ const base = tiles('Base'), names = tiles('Reference');
 const map = new Deck({parent: document.getElementById('map'), initialViewState: view, controller: {dragRotate: false, touchRotate: false},
   onViewStateChange: ({viewState}) => { view = viewState; clearTimeout(timer); timer = setTimeout(recolor, 120); },
   onResize: () => { clearTimeout(timer); timer = setTimeout(recolor, 120); },
-  getTooltip: ({index, object, coordinate, layer: l}) => l && l.id === 'real' && object ? `${object.name} (today: ${object.old})` : l && l.id === 'viol' && object ? `${object[2]} ${object[3]}: breaks the grid` : l && l.id === 'core' && object ? `${object.name} St line${(r => r ? ` · here: ${r.old}` : '')(realName(coordinate))}` : l && l.id === 'call' && object ? object.text : l && l.id === 'bridges' && object ? `over the river: ${object.name}` : l && l.id === 'renamed' && object ? `${object.name} (today: ${object.old})` : l && l.id === 'pts' && index >= 0 ?
+  getTooltip: ({index, object, coordinate, layer: l}) => l && l.id === 'real' && object ? `${object.name} (today: ${object.old})` : l && l.id === 'viol' && object ? `${object[2]} ${object[3]}: breaks the grid` : l && l.id === 'core' && object ? `${object.name} St line${(r => r ? ` · here: ${r.old}` : '')(realName(coordinate))}` : l && l.id === 'call' && object ? object.text : l && l.id === 'bridges' && object ? `over the river: ${object.name}` : l && l.id === 'links' && object ? `${object.name} (connector, not a street)` : l && l.id === 'renamed' && object ? `${object.name} (today: ${object.old})` : l && l.id === 'pts' && index >= 0 ?
     `${num[l.props.ids[index]]} ${DATA.streets[sid[l.props.ids[index]]]}` : null,
   layers: [base, names]});
 
@@ -98,6 +104,55 @@ const GRID = (() => {
   return ROADS.filter(r => !drop.has(r));
 })();
 
+// Thin links between pieces of the same number or block: nearest ends first, only where they carry on in line, no loops.
+const LINKS = (() => {
+  const xy = ([x, y]) => [x * 86400, y * 110950], ends = {};
+  const parent = [], find = i => parent[i] === i ? i : (parent[i] = find(parent[i]));
+  GRID.forEach((r, i) => {
+    parent[i] = i;
+    const a = xy(r.path[0]), b = xy(r.path[r.path.length - 1]), d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const u = [(b[0] - a[0]) / d, (b[1] - a[1]) / d];
+    (ends[r.name] ||= []).push({i, p: a, ll: r.path[0], out: [-u[0], -u[1]]}, {i, p: b, ll: r.path[r.path.length - 1], out: u});
+  });
+  const links = [], all = [];
+  // lines already on the map, bucketed by 300 m cell: a link may not cross one running the same way
+  const cells = [{}, {}];
+  const keys = (a, b) => { const out = [];
+    for (let i = Math.floor(Math.min(a[0], b[0]) / 300); i <= Math.floor(Math.max(a[0], b[0]) / 300); i++)
+      for (let j = Math.floor(Math.min(a[1], b[1]) / 300); j <= Math.floor(Math.max(a[1], b[1]) / 300); j++) out.push(i + ',' + j);
+    return out; };
+  const add = (o, a, b) => keys(a, b).forEach(c => (cells[o][c] ||= []).push([a, b]));
+  const side = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  const crosses = (o, a, b) => keys(a, b).some(k => (cells[o][k] || []).some(([c, d]) =>
+    side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0));
+  for (const r of GRID) r.path.slice(1).forEach((q, i) => add(r.a, xy(r.path[i]), xy(q)));
+  for (const list of Object.values(ends)) {
+    
+    const cand = [];
+    list.sort((a, b) => a.p[0] - b.p[0]);
+    for (let m = 0; m < list.length; m++) for (let n = m + 1; n < list.length && list[n].p[0] - list[m].p[0] < 900; n++) {
+      const A = list[m], B = list[n], dx = B.p[0] - A.p[0], dy = B.p[1] - A.p[1], d = Math.hypot(dx, dy);
+      if (A.i === B.i || d > 900) continue;
+      // past 60 m both streets must be heading toward each other
+      if (d > 60 && ((A.out[0] * dx + A.out[1] * dy) / d < .8 || -(B.out[0] * dx + B.out[1] * dy) / d < .8)) continue;
+      cand.push([d, A, B]);
+    }
+    all.push(...cand);
+  }
+  const used = new Set();
+  for (const [d, A, B] of all.sort((a, b) => a[0] - b[0])) {  // shortest first, across all numbers
+      const o = GRID[A.i].a;
+      if (used.has(A) || used.has(B) || find(A.i) === find(B.i) || crosses(o, A.p, B.p)) continue;
+      add(o, A.p, B.p);
+      used.add(A); used.add(B); parent[find(A.i)] = find(B.i);
+      if (d > 3) links.push({a: GRID[A.i].a, k: GRID[A.i].k, name: GRID[A.i].name, path: [A.ll, B.ll]});
+  }
+  return links;
+})();
+const on = id => document.getElementById(id).checked;
+// with houses hidden, lines take the colour of their number, as in the Cincinnati-wide view
+const tint = k => color(.08 + .84 * Math.min(1, (Math.abs(k) - 1) / 50));
+
 // Hypothetical streets: fewer lines when zoomed out, one label per line near the middle of the view
 function renamed(x0, y0, x1, y1, data) {
   const hues = [[255,92,92],[255,176,59],[240,230,80],[90,220,130],[80,180,255],[200,130,255]];
@@ -111,15 +166,16 @@ function renamed(x0, y0, x1, y1, data) {
     if (angle > 90) angle -= 180; else if (angle < -90) angle += 180;
     seen[key] = {line: l, p: [x, y], angle};
   }
-  return [new PathLayer({id: 'renamed', data: lines, pickable: true, getPath: l => l.path, getColor: l => l.a === 1 ? [90,190,255] : l.a === 0 ? [255,170,60] : hues[l.k % 6], widthUnits: 'pixels', getWidth: 2.5}),
+  return [new PathLayer({id: 'renamed', data: lines, pickable: true, getPath: l => l.path, getColor: l => !on('dots') ? tint(l.k) : l.a === 1 ? [90,190,255] : l.a === 0 ? [255,170,60] : hues[l.k % 6], widthUnits: 'pixels', getWidth: 2.5, updateTriggers: {getColor: on('dots')}}),
     new TextLayer({id: 'renamed-names', data: Object.values(seen), extensions: [new deck.CollisionFilterExtension()], collisionTestProps: {sizeScale: 2.2}, getCollisionPriority: l => Math.min(1000, l.line.path.length), getPosition: l => l.p, getText: l => l.line.name, getAngle: l => l.angle,
-      getSize: 12, getColor: [255,255,255], background: true, getBackgroundColor: [11,13,16,215], backgroundPadding: [3,1]})];
+      getSize: 12, getColor: l => on('dots') ? [255,255,255] : tint(l.line.k), updateTriggers: {getColor: on('dots')}, background: true, getBackgroundColor: [11,13,16,215], backgroundPadding: [3,1]})];
 }
 
 function phantom(x0, y0, x1, y1) {
   if (!document.getElementById('grid').value) return [];
-  return [new PathLayer({id: 'bridges', data: BRIDGES, pickable: true, getPath: b => b.path, getColor: [90,190,255,120], widthUnits: 'pixels', getWidth: 2}),
-    ...renamed(x0, y0, x1, y1, GRID)];
+  return [new PathLayer({id: 'links', data: LINKS.filter(l => l.a === 0 ? on('ew') : on('ns')), pickable: true, getPath: l => l.path, getColor: l => !on('dots') ? [...tint(l.k), 130] : l.a === 0 ? [255,170,60,120] : [90,190,255,120], updateTriggers: {getColor: on('dots')}, widthUnits: 'pixels', getWidth: 1}),
+    new PathLayer({id: 'bridges', data: on('ns') ? BRIDGES : [], pickable: true, getPath: b => b.path, getColor: [90,190,255,120], widthUnits: 'pixels', getWidth: 2}),
+    ...renamed(x0, y0, x1, y1, GRID.filter(r => r.a === 0 ? on('ew') : on('ns')))];
 }
 
 function recolor() {
@@ -144,22 +200,25 @@ function recolor() {
   });
   document.getElementById('count').textContent = `· ${n.toLocaleString()} in view`;
   document.getElementById('ticks').innerHTML = (linear ? [lo, Math.round((lo+hi)/2), hi] : [q(0), q(.25), q(.5), q(.75), q(1)]).map(v => `<span>${v}</span>`).join('');
-  const layers = [base, names, new ScatterplotLayer({id: 'pts', ids, pickable: true,
+  const layers = [base, names, new ScatterplotLayer({id: 'pts', ids, pickable: true, visible: on('dots'),
     data: {length: n, attributes: {getPosition: {value: P, size: 2}, getFillColor: {value: C, size: 4}}},
     radiusUnits: 'meters', getRadius: 7, radiusMinPixels: 1.2, radiusMaxPixels: 9})];
-  if (view.zoom >= 17) layers.push(new TextLayer({id: 'labels', data: ids, getPosition: i => [pos[2*i], pos[2*i+1]],
+  if (on('dots') && view.zoom >= 17) layers.push(new TextLayer({id: 'labels', data: ids, getPosition: i => [pos[2*i], pos[2*i+1]],
     getText: i => String(num[i]), getSize: 11, getColor: [255,255,255], getPixelOffset: [0, -11]}));
   layers.push(...phantom(x0, y0, x1, y1));
-  if (document.getElementById('grid').value && view.zoom >= 14)
+  if (on('dots') && view.zoom >= 14)
     layers.push(new ScatterplotLayer({id: 'viol', pickable: true, data: VIOL.filter(v => v[0] >= x0 && v[0] <= x1 && v[1] >= y0 && v[1] <= y1),
       getPosition: v => [v[0], v[1]], filled: false, stroked: true, getLineColor: [255,255,255,150], lineWidthUnits: 'pixels', getLineWidth: 1,
       radiusUnits: 'pixels', getRadius: 5}));
   if (window.overlay) layers.push(...overlay());
   const mode = document.getElementById('grid').value;
+  document.getElementById('toggles').style.display = mode === 'roads' ? '' : 'none';
+  for (const id of ['bar', 'ticks']) document.getElementById(id).style.visibility = mode !== 'roads' || on('dots') ? '' : 'hidden';
   if (mode === 'core' || mode === 'city') layers.splice(2, layers.length, ...coreLayers(mode === 'city', x0, y0, x1, y1));
   map.setProps({layers});
 }
 document.getElementById('grid').onchange = document.getElementById('ori').onchange = document.getElementById('scale').onchange = recolor;
+for (const id of ['dots', 'ew', 'ns']) document.getElementById(id).onchange = recolor;
 recolor();
 </script>
 <script src="core.js"></script>

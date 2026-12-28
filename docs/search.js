@@ -20,7 +20,7 @@ const CALLS = [...new Set(MAJORS.map(m => m.name))].map(name => ({name, parts: M
 let found = null;  // {pins: [[lon,lat]], paths: [...], label}
 function overlay() {
   const out = [];
-  if (document.getElementById('call').checked && view.zoom >= 11)
+  if (on('call') && on('ew') && view.zoom >= 11)
     out.push(new PathLayer({id: 'call', data: callPaths, pickable: true, getPath: d => d.path, getColor: [255,235,60], widthUnits: 'pixels', getWidth: 5, capRounded: true}),
       new TextLayer({id: 'call-names', data: callLabels, characterSet: 'auto', getPosition: d => d.p, getText: d => d.text, getSize: 13, fontWeight: 700, getColor: [20,20,20],
         background: true, getBackgroundColor: [255,235,60], backgroundPadding: [4,2], extensions: [new deck.CollisionFilterExtension()],
