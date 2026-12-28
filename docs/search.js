@@ -36,13 +36,13 @@ function overlay() {
 function coreLayers(city, x0, y0, x1, y1) {
   const hue = k => color(.08 + .84 * Math.min(1, (k - 1) / (city ? 50 : 15)));
   const inView = l => l.path.some(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
-  const data = city ? CORE.filter(l => !(l.link && l.k > 15)).concat(CITY) : CORE;  // outer faint rings would cover real lines
+  const data = city ? CITY : CORE;
   const labels = [], seen = new Set(), cell = Math.max(x1 - x0, y1 - y0) / 4;
-  for (const l of data.filter(l => !l.link && inView(l)).sort((a, b) => b.path.length - a.path.length)) {
+  for (const l of data.filter(l => (city || !l.link) && inView(l)).sort((a, b) => b.path.length - a.path.length)) {
     const p = l.path[l.path.length >> 1], key = `${l.k}|${Math.floor(p[0] / cell)}|${Math.floor(p[1] / cell)}`;
     if (!seen.has(key)) { seen.add(key); labels.push({p, text: l.name, k: l.k, n: l.path.length}); }
   }
-  const out = [new PathLayer({id: 'core', data, pickable: true, getPath: l => l.path, getColor: l => [...hue(l.k), l.link ? 140 : 255], widthUnits: 'pixels', getWidth: l => l.link ? 2 : city ? 2 : 3, capRounded: true, jointRounded: true, updateTriggers: {getColor: city, getWidth: city}})];
+  const out = [new PathLayer({id: 'core', data, pickable: true, getPath: l => l.path, getColor: l => [...hue(l.k), l.link ? 115 : 255], widthUnits: 'pixels', getWidth: l => l.link ? 1 : 4, capRounded: true, jointRounded: true, updateTriggers: {getColor: city, getWidth: city}})];
   // zoomed in: the real streets that would take a number, labelled with today's name
   if (view.zoom >= 14) {
     const real = ROADS.filter(r => r.a === 0 && inView(r)), one = new Map();
@@ -147,7 +147,7 @@ for (const c of CALLS) {
 }
 document.getElementById('find').onsubmit = e => { e.preventDefault(); document.activeElement.blur(); search(document.getElementById('q').value); };
 document.getElementById('call').onchange = recolor;
-const frames = {core: [[-84.545, 39.066], [-84.445, 39.125]], city: [[-84.66, 39.03], [-84.36, 39.22]]};
+const frames = {core: [[-84.545, 39.066], [-84.445, 39.125]], city: [[-84.62, 39.08], [-84.38, 39.20]]};
 document.getElementById('grid').onchange = e => {
   if (!frames[e.target.value]) return recolor();
   found = null; fit(frames[e.target.value]);

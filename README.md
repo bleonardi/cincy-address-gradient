@@ -18,8 +18,6 @@ River lines only join nearby north-south road ends on the two banks. They are dr
 
 Search and callouts (`docs/search.js`): address or street search (`?q=3330+erie` deep-links), and a hand-picked list of major streets highlighted where they run as a numbered street.
 
-River-core contour mode (`scripts/07_core_contours.py`, `?mode=core`): numbered-street iso-lines only, fitted to avenues that count away from the numbered streets (or the river). East/West blocks are left out.
+River cores (`?mode=core`): bold lines are the geometry of streets actually named that number; thin lines link each number around the river and are not streets. Build `scripts/07_core_contours.py` (loop shapes), then `scripts/09_core_roads.py`.
 
-The core contours are then turned into nested loops around the river (each loop is the one inside it plus a positive step, so they cannot cross). Bright stretches follow the address fit; faint ones are only the connecting loop.
-
-City-wide numbered lines (`scripts/08_city_lines.py`, `?mode=city`): the river loops plus, beyond them, lines where the house numbers on streets running away from the river read N00. Hover a line or zoom in to see the real street names. Places that number on their own show out-of-sequence values.
+Cincinnati-wide (`?mode=city`, `scripts/08_city_lines.py`): a smooth fit of house number on north-south streets, Ohio side only, interpolated across Norwood, St. Bernard and Elmwood Place. Bold where a street, under whatever name, runs along the line; thin elsewhere. Streets far off the city-wide trend are left out of the fit.
